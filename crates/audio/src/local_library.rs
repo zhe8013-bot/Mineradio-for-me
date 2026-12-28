@@ -56,7 +56,7 @@ pub fn audio_mime_for_path(path: &Path) -> Option<&'static str> {
 pub fn local_file_id(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let normalized = if cfg!(windows) {
-        raw.to_ascii_lowercase()
+        raw.to_lowercase()
     } else {
         raw.into_owned()
     };
@@ -180,7 +180,15 @@ impl LocalMusicLibrary {
 
     pub fn read_companion_lyric(&self, local_file_id: &str) -> Option<String> {
         let track = self.tracks.get(local_file_id)?;
-        let lrc_path = Path::new(&track.local_path).with_extension("lrc");
+        let mut lrc_path = Path::new(&track.local_path).with_extension("lrc");
+        if !lrc_path.is_file()
+            && local_file_id.len() == 24
+            && local_file_id.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            lrc_path = self
+                .index_file
+                .with_file_name(format!("local-{local_file_id}.lrc"));
+        }
         let meta = fs::metadata(&lrc_path).ok()?;
         if !meta.is_file() || meta.len() > MAX_LYRIC_BYTES {
             return None;

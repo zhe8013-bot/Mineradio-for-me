@@ -1,5 +1,7 @@
 # Mineradio 功能对照记录
 
+Alpha.9 增加了旧版个人数据的本机导入，见 [导入说明](./RUST_WINDOWS_TRIAL.md)。以下保留 Alpha.8 的对照基线。
+
 基准为仓库 c9c200e 中的 Electron 2.2.4，起点为 Windows x64 Alpha.7，本轮结果为 Rust/Tauri 3.0.0-alpha.8 预发布版。
 
 **尚未达到全功能等效的验收条件。** 已查到并修正多项用户可见差异。自动化测试不能证明真实 Windows 桌面、外部平台及 Wallpaper Engine 与旧版表现一致。此构建不要求用户逐轮试用。

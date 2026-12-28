@@ -1,10 +1,18 @@
-# Mineradio 3.0.0-alpha.8 Windows x64 预发布版
+# Mineradio 3.0.0-alpha.9 Windows x64 预发布版
 
 ## 首次运行
 
 在 Windows 10/11 x64 上先从托盘退出旧版。运行 Setup.exe 安装到当前用户目录，之后使用 Mineradio Rust Preview 快捷方式启动。也可完整解压便携 ZIP 到新目录，双击 Mineradio.exe。保留所有随包文件。程序和安装包均未签名。若缺少 WebView2 Runtime，请从微软安装 Evergreen x64 运行时。无需安装 Node.js、npm 或 Electron。
 
 默认用户数据在 %APPDATA%\Mineradio-Rust-Trial，与旧测试版共用。需要保留数据时先退出并备份此目录。环境变量 MINERADIO_USER_DATA_DIR 可改变路径。登录会话保存在本机用户数据目录，按敏感文件保护，切勿分享。卸载前建议先退出各平台账号，再从托盘退出播放器。删除解压目录不会删除用户数据。
+
+## Alpha.9 旧版导入
+
+从托盘退出旧版。第一次在当前 Windows 用户下启动时，如检测到 %APPDATA%\Mineradio，会询问是否复制旧版数据。选择“是”导入，“否”保留现状并不再询问，“取消”下次再问。请只从自己信任的旧版配置导入。自定义 MINERADIO_USER_DATA_DIR 时不自动导入。
+
+- 本机复制受支持的应用登录会话，仍由各平台验证是否有效。已失效的登录、仅存在于网页登录窗口的会话、Spotify 以及旧 OAuth 登录需要另行处理。新旧账号退出状态独立。
+- 合并本地歌单、曲库、壁纸目录和播放记录。自定义背景及首页视频使用原应用的网页存储副本。外部音乐和 Wallpaper Engine 项目仍需保留在原位置。
+- 已有 Rust 数据优先。同名偏好和现有自定义媒体库不会被替换。设备、显示器和平台相关设置的生效情况取决于本机环境。
 
 ## alpha.8 与原版的对照修复
 

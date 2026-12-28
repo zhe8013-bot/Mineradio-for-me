@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>Mineradio</title>
+<script>
+(async()=>{
+  const result = {};
+  try {
+    const api=window.desktopWindow;
+    result.fx=api.readCurrentFxAutosaveSync().payload.sample==='星云';
+    result.playlists=(await api.listBuiltInPlaylists()).playlists[0].trackCount===1;
+    const snap=JSON.parse(localStorage.getItem('mineradio-last-playback-v1'));
+    result.progress=snap?.current?.name==='夏天🎶' && snap.currentTime===43.25;
+    result.statistics=JSON.parse(localStorage.getItem('mineradio-listen-rollup-v2'))?.totalListenMs===73451;
+    result.volume=localStorage.getItem('apex-player-volume')==='0.37';
+    result.excluded=!localStorage.getItem('unrelated');
+    for(const name of ['mineradio-custom-background-v1','mineradio-home-dashboard-video-v1']){
+      result[name]=await new Promise(resolve=>{
+        const open=indexedDB.open(name);
+        open.onerror=()=>resolve(false);
+        open.onsuccess=()=>{
+          const db=open.result;
+          if(!db.objectStoreNames.contains('media')) return resolve(false);
+          const read=db.transaction('media','readonly').objectStore('media').get('test');
+          read.onerror=()=>resolve(false);
+          read.onsuccess=async()=>{
+            try {resolve((await read.result.blob.text())==='fixture'.repeat(50000))}
+            catch {resolve(false)}
+          };
+        };
+      });
+    }
+  } catch(e){result.failure=e.name}
+  await window.__TAURI_INTERNALS__.invoke('fx_autosave_save',{payload:{migrationTest:result}});
+})();
+</script>

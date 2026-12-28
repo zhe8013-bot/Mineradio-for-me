@@ -12,6 +12,7 @@
   ],
   "permissions": [
     "core:default",
+    "allow-legacy-import-complete",
     "allow-desktop-window-start-drag",
     "allow-desktop-window-minimize",
     "allow-desktop-window-restore",

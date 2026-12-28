@@ -7,6 +7,8 @@ pub mod desktop_core;
 mod drop_files;
 #[cfg(any(test, feature = "tauri-desktop"))]
 mod layout;
+#[cfg(any(test, feature = "tauri-desktop"))]
+mod migration;
 #[cfg(feature = "tauri-desktop")]
 mod passport;
 #[cfg(feature = "tauri-desktop")]
@@ -469,6 +471,10 @@ pub fn run_desktop_app() {
     if std::env::var_os("MINERADIO_USER_DATA_DIR").is_none_or(|s| s.is_empty()) {
         paths.user_data_dir = paths.user_data_dir.with_file_name("Mineradio-Rust-Trial");
     }
+    #[cfg(windows)]
+    let legacy = migration::startup(&paths.user_data_dir);
+    #[cfg(not(windows))]
+    let legacy: Option<serde_json::Value> = None;
     if std::env::var_os("MINERADIO_BEAT_CACHE_DIR").is_none_or(|s| s.is_empty()) {
         paths.beatmap_cache_dir = trial::cache_root(&paths)
             .map(|p| p.join("beatmaps"))
@@ -483,6 +489,14 @@ pub fn run_desktop_app() {
         TAURI_BRIDGE_SCRIPT
     );
 
+    let init_script = match legacy {
+        Some(values) => format!(
+            "{init_script}\n;{}({});",
+            include_str!("legacy-settings.js"),
+            serde_json::to_string(&values).unwrap()
+        ),
+        None => init_script,
+    };
     let srv_state = ServerState::from_paths(
         paths,
         app_root.join("public"),
@@ -515,6 +529,7 @@ pub fn run_desktop_app() {
         .manage(Arc::new(resources::Mounted::default()))
         .manage(passport::Passport::default())
         .invoke_handler(tauri::generate_handler![
+            migration::legacy_import_complete,
             desktop_window_start_drag,
             desktop_window_minimize,
             desktop_window_restore,

@@ -264,8 +264,11 @@ fn describe(item: &mineradio_win_native::WallpaperProjectEntry) -> Value {
         matches!(item.project_type.as_str(), "image" | "video") && (video || image(&media));
     let scene = item.engine_playable;
     let workshop = workshop_id(Path::new(&item.directory));
+    // Electron hashed non-verbatim, lower-case project paths on Windows.
+    let legacy = item.directory.trim_start_matches(r"\\?\").to_lowercase();
+    let legacy_id = &format!("{:x}",Sha256::digest(legacy.as_bytes()))[..24];
     json!({
-        "workshopId":workshop,"sourceLabel":if workshop.is_empty(){"本地项目"}else{"创意工坊"},
+        "legacyId":legacy_id,"workshopId":workshop,"sourceLabel":if workshop.is_empty(){"本地项目"}else{"创意工坊"},
         "audioPropertyCount":item.mute_properties.len(),"id":item.id,"title":item.title,
         "projectType":item.project_type,"previewAnimated":preview=="gif","mediaAnimated":media=="gif"||video,
         "mediaType":if video{"video"}else{"image"},"hasPreview":image(&preview),"playable":playable,

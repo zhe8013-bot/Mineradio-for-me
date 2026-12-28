@@ -30,6 +30,13 @@ jobs:
       - name: Build, install, launch and uninstall the preview
         shell: pwsh
         run: ./scripts/package-windows-trial.ps1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node node_modules/electron/install.js
+      - name: Verify real Electron storage in WebView2 with synthetic data
+        run: ./scripts/migration-test/check.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: Mineradio-Rust-Trial-win-x64

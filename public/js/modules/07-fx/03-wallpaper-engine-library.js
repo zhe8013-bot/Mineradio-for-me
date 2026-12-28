@@ -2172,6 +2172,23 @@ function updateWallpaperEngineLibraryStatus(snapshot, error) {
 }
 
 function consumeWallpaperEngineSnapshot(snapshot) {
+  if (snapshot && Array.isArray(snapshot.projects)) {
+    snapshot.projects.forEach(function (project) {
+      if (!project || !/^[a-f0-9]{24}$/.test(project.legacyId) || project.legacyId === project.id) return;
+      if (wallpaperEngineSelection.id === project.legacyId) {
+        wallpaperEngineSelection.id = project.id;
+        saveWallpaperEngineSelection();
+      }
+      if (favoriteWallpaperEngineIds.delete(project.legacyId)) {
+        favoriteWallpaperEngineIds.add(project.id);
+        saveWallpaperEngineIdSet(WALLPAPER_ENGINE_FAVORITE_STORE_KEY, favoriteWallpaperEngineIds);
+      }
+      if (hiddenWallpaperEngineIds.delete(project.legacyId)) {
+        hiddenWallpaperEngineIds.add(project.id);
+        saveWallpaperEngineIdSet(WALLPAPER_ENGINE_HIDDEN_STORE_KEY, hiddenWallpaperEngineIds);
+      }
+    });
+  }
   wallpaperEngineLibrarySnapshot = snapshot || null;
   wallpaperEngineMediaToken = /^[a-f0-9]{48}$/i.test(String(snapshot && snapshot.mediaToken || ''))
     ? String(snapshot.mediaToken).toLowerCase() : '';

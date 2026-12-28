@@ -20,6 +20,7 @@ fn main() {
         std::fs::write(dir.join("index.html"), host).unwrap();
         let attributes = tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
+                "legacy_import_complete",
                 "desktop_window_start_drag",
                 "desktop_window_minimize",
                 "desktop_window_restore",

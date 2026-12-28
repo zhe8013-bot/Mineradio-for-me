@@ -736,7 +736,9 @@ async fn report(State(state): State<Arc<ServerState>>, Json(body): Json<Value>) 
         .ok()
         .and_then(|v| serde_json::from_slice(&v).ok())
         .unwrap_or_default();
-    let duplicate = journal.contains(&key)
+    let legacy_account = format!("{:x}", sha2::Sha256::digest(identity.as_bytes()));
+    let duplicate = journal.contains(&format!("{provider}:{}:{session}", &legacy_account[..16]))
+        || journal.contains(&key)
         || (provider == "netease" && journal.contains(&format!("{id}:{session}")));
     if provider == "netease" {
         numeric(&id)?;

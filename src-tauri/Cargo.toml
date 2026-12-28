@@ -24,6 +24,8 @@ tokio = { workspace = true, optional = true }
 
 tauri-plugin-global-shortcut = { version = "2", optional = true }
 sha2.workspace = true
+rusty-leveldb = "4.0.2"
+tempfile = "3"
 md-5 = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
