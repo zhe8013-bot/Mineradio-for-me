@@ -30,6 +30,8 @@ jobs:
       - name: Build, install, launch and uninstall the preview
         shell: pwsh
         run: ./scripts/package-windows-trial.ps1
+      - name: Inspect the visible startup frame, activation and fullscreen restores
+        run: ./scripts/frame-test/check.ps1
       - uses: actions/setup-node@v6
         with:
           node-version: 22

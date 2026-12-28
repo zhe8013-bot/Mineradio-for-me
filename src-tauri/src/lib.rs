@@ -598,6 +598,9 @@ pub fn run_desktop_app() {
                 .decorations(false)
                 .visible(false)
                 .transparent(true)
+                // WebView2 composes its own content. Do not keep a second
+                // bitmap of the host frame behind transparent wallpaper areas.
+                .no_redirection_bitmap(true)
                 .shadow(false)
                 .background_color(tauri::window::Color(0, 0, 0, 0))
                 .resizable(true)
@@ -606,11 +609,11 @@ pub fn run_desktop_app() {
                 .build()?;
             #[cfg(windows)]
             let native_handle = main.hwnd()?.0 as isize;
+            #[cfg(windows)]
+            mineradio_win_native::frame::install(native_handle)?;
             if let Some(monitor) = main.current_monitor()?.or(main.primary_monitor()?) {
                 layout::place(&main, &monitor)?;
             }
-            #[cfg(windows)]
-            mineradio_win_native::frame::install(native_handle);
             main.show()?;
             trial::start_memory_timer(main.clone());
             wallpapers::track_desktop(main.clone());

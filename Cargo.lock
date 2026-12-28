@@ -2242,7 +2242,7 @@ dependencies = [
 
 [[package]]
 name = "mineradio-audio"
-version = "3.0.0-alpha.9"
+version = "3.0.0-alpha.10"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -2260,7 +2260,7 @@ dependencies = [
 
 [[package]]
 name = "mineradio-core-types"
-version = "3.0.0-alpha.9"
+version = "3.0.0-alpha.10"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2276,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "mineradio-cuefield"
-version = "3.0.0-alpha.9"
+version = "3.0.0-alpha.10"
 dependencies = [
  "chrono",
  "regex",
@@ -2287,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "mineradio-desktop"
-version = "3.0.0-alpha.9"
+version = "3.0.0-alpha.10"
 dependencies = [
  "base64 0.22.1",
  "md-5",
@@ -2312,7 +2312,7 @@ dependencies = [
 
 [[package]]
 name = "mineradio-providers"
-version = "3.0.0-alpha.9"
+version = "3.0.0-alpha.10"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -2335,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "mineradio-server"
-version = "3.0.0-alpha.9"
+version = "3.0.0-alpha.10"
 dependencies = [
  "axum",
  "bytes",
@@ -2361,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "mineradio-win-native"
-version = "3.0.0-alpha.9"
+version = "3.0.0-alpha.10"
 dependencies = [
  "hex",
  "serde",

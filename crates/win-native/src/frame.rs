@@ -1,5 +1,6 @@
-// Only installed on the transparent main window. Tao restores WS_CAPTION
-// when leaving borderless fullscreen even with decorations(false).
+// Only installed on the transparent main window. Tao rebuilds WS_CAPTION
+// on first show as well as on fullscreen restore, even with decorations(false).
+// A zero non-client inset alone does not prevent classic GDI frame painting.
 use windows::Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},
@@ -26,6 +27,10 @@ fn frameless(index: i32, style: u32) -> u32 {
     }
 }
 
+// UXTheme's non-client drawing messages can bypass WM_NCPAINT.
+const WM_NCUAHDRAWCAPTION: u32 = 0x00ae;
+const WM_NCUAHDRAWFRAME: u32 = 0x00af;
+
 unsafe extern "system" fn guard(
     hwnd: HWND,
     msg: u32,
@@ -35,6 +40,14 @@ unsafe extern "system" fn guard(
     _: usize,
 ) -> LRESULT {
     unsafe {
+        if matches!(msg, WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME) {
+            return LRESULT(0);
+        }
+        if msg == WM_NCACTIVATE && !IsIconic(hwnd).as_bool() {
+            // Tao tracks activation here. Pass it through, asking USER32
+            // to update the active state without painting a caption.
+            return DefSubclassProc(hwnd, msg, wp, LPARAM(-1));
+        }
         if msg == WM_STYLECHANGING && lp.0 != 0 {
             let change = &mut *(lp.0 as *mut STYLESTRUCT);
             change.styleNew = frameless(wp.0 as i32, change.styleNew);
@@ -50,11 +63,15 @@ unsafe extern "system" fn guard(
     }
 }
 
-pub fn install(handle: isize) {
-    unsafe {
-        let _ = SetWindowSubclass(HWND(handle as _), Some(guard), 1, 0);
+pub fn install(handle: isize) -> std::io::Result<()> {
+    // Subclassing must run on the owner thread, before the first ShowWindow.
+    if !unsafe { SetWindowSubclass(HWND(handle as _), Some(guard), 1, 0) }.as_bool() {
+        return Err(std::io::Error::other(
+            "Cannot install the main window frame handler",
+        ));
     }
     refresh(handle);
+    Ok(())
 }
 
 pub fn refresh(handle: isize) {
@@ -67,9 +84,11 @@ pub fn refresh(handle: isize) {
                 SetWindowLongW(hwnd, index, next as i32);
             }
         }
-        // Windows 10 ignores the Win11-only border colour attribute.
+        // Disabling DWM non-client rendering forces the classic USER32
+        // frame on some desktops. Leave composition enabled. Windows 10
+        // ignores the Win11-only corner and border colour attributes.
         for (attr, value) in [
-            (DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32),
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
             (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
         ] {
             let _ = DwmSetWindowAttribute(
@@ -93,7 +112,7 @@ pub fn refresh(handle: isize) {
             hwnd,
             None,
             HRGN::default(),
-            RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN,
+            RDW_INVALIDATE | RDW_NOFRAME | RDW_ALLCHILDREN,
         );
     }
 }
@@ -140,7 +159,7 @@ fn hidden_win32_window_survives_repeated_style_and_source_restores() {
             None,
         )
         .unwrap();
-        install(hwnd.0 as isize);
+        install(hwnd.0 as isize).unwrap();
         let mut source = crate::scene_window::Source::new(hwnd, std::process::id(), title);
         for _ in 0..3 {
             SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP.0 as i32);

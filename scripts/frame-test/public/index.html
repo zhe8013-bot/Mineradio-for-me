@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>Mineradio</title>
+<style>
+/* Transparent edges over a known synthetic wallpaper. The centre patch
+   proves that the WebView itself painted and the main window is on top. */
+html,body{background:transparent;margin:0}
+div{position:fixed;inset:40%;background:#e2359d}
+</style>
+<div></div>
+<script>
+(async () => {
+  const api = window.desktopWindow;
+  const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+  async function report(phase) {
+    await delay(850);
+    await window.__TAURI_INTERNALS__.invoke('fx_autosave_save', {payload:{phase}});
+    await delay(2000);
+  }
+  await report('startup');
+  await api.toggleMaximize();
+  await report('maximized');
+  await api.toggleMaximize();
+  await report('restored');
+  for (let i=1; i<=2; i++) {
+    await api.toggleFullscreen();
+    await report('fullscreen'+i);
+    await api.exitFullscreenWindowed();
+    await report('windowed'+i);
+  }
+})();
+</script>
