@@ -1,0 +1,17 @@
+name: Compare published Windows players
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Measure the installed players on the same Windows host
+        shell: pwsh
+        run: ./scripts/compare-windows.ps1
