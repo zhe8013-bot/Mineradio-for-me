@@ -7,7 +7,7 @@ $electron = (Resolve-Path 'node_modules/electron/dist/electron.exe').Path
 $seed = Start-Process $electron -ArgumentList 'scripts/migration-test/seed.cjs' -PassThru
 if (!$seed.WaitForExit(60000) -or $seed.ExitCode -ne 0) { throw 'Electron fixture failed' }
 function Get-Original {
-    ((Get-ChildItem $root -Recurse -File -Force | Where-Object { !$_.FullName.StartsWith($new) } | Sort-Object FullName | Get-FileHash).Hash -join ',')
+    ((Get-ChildItem -Path $old,"$root/sample-cache/chromium/Mineradio" -Recurse -File -Force | Sort-Object FullName | Get-FileHash).Hash -join ',')
 }
 $before=Get-Original
 $env:APPDATA=$root

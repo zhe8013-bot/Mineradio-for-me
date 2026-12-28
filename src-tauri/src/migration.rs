@@ -327,6 +327,94 @@ fn read_settings(src: &Path, new: &Path, port: u16) -> io::Result<Settings> {
     }
     Ok(values)
 }
+// Chromium stores the origin in DatabaseNameKey records too. Renaming the
+// directory alone leaves WebView2 with two apparently empty databases.
+// Only look up global name records in an isolated snapshot. Keep the
+// original tables intact, including the browser-specific object key order.
+struct MediaNames;
+impl rusty_leveldb::Cmp for MediaNames {
+    fn id(&self) -> &'static str {
+        "idb_cmp1"
+    }
+    fn cmp(&self, a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+        fn names(k: &[u8]) -> Option<(&[u8], &[u8])> {
+            let bytes = k.strip_prefix(&[0, 0, 0, 0, 201])?;
+            let (n, bytes) = bytes.split_first()?;
+            let (origin, tail) = bytes.split_at_checked(*n as usize * 2)?;
+            let (m, name) = tail.split_first()?;
+            (name.len() == *m as usize * 2).then_some((origin, name))
+        }
+        match (names(a), names(b)) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            _ => a.cmp(b),
+        }
+    }
+    fn find_shortest_sep(&self, from: &[u8], _: &[u8]) -> Vec<u8> {
+        from.to_vec()
+    }
+    fn find_short_succ(&self, key: &[u8]) -> Vec<u8> {
+        key.to_vec()
+    }
+}
+fn database_name(port: u16, name: &str) -> Vec<u8> {
+    let mut key = vec![0, 0, 0, 0, 201];
+    for text in [format!("http_127.0.0.1_{port}@1"), name.to_owned()] {
+        // These two fixed ASCII names and the loopback origin are <128 units.
+        key.push(text.len() as u8);
+        key.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+    }
+    key
+}
+fn rebind_media(dir: &Path, port: u16) -> io::Result<()> {
+    if port == 38761 {
+        return Ok(());
+    }
+    let invalid = |_| io::Error::from(io::ErrorKind::InvalidData);
+    let tables = || -> io::Result<HashSet<_>> {
+        fs::read_dir(dir)?
+            .filter_map(|e| match e {
+                Ok(f)
+                    if f.path()
+                        .extension()
+                        .is_some_and(|x| x == "ldb" || x == "sst") =>
+                {
+                    Some(Ok(f.file_name()))
+                }
+                Err(e) => Some(Err(e)),
+                _ => None,
+            })
+            .collect()
+    };
+    let original = tables()?;
+    let mut db = rusty_leveldb::DB::open(
+        dir,
+        rusty_leveldb::Options {
+            cmp: std::rc::Rc::new(Box::new(MediaNames)),
+            create_if_missing: false,
+            write_buffer_size: 64 * MB as usize,
+            ..Default::default()
+        },
+    )
+    .map_err(invalid)?;
+    for name in [
+        "mineradio-custom-background-v1",
+        "mineradio-home-dashboard-video-v1",
+    ] {
+        let old = database_name(port, name);
+        if let Some(value) = db.get(&old) {
+            db.put(&database_name(38761, name), &value)
+                .map_err(invalid)?;
+            db.delete(&old).map_err(invalid)?;
+        }
+    }
+    db.close().map_err(invalid)?;
+    // Permit journal writes only. Discard the staged copy if the LevelDB
+    // implementation attempted to reorganize Chromium's object tables.
+    if original != tables()? {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
+}
 // Both engines use Chromium's per-origin IndexedDB tree. Only seed an
 // unoccupied origin, staging metadata and binary blobs before startup.
 fn media(session: &Path, new: &Path, port: u16) -> io::Result<()> {
@@ -355,6 +443,7 @@ fn media(session: &Path, new: &Path, port: u16) -> io::Result<()> {
             )?;
         }
     }
+    rebind_media(&tmp.path().join(format!("{name}.leveldb")), port)?;
     fs::create_dir_all(&dest)?;
     for ext in ["blob", "leveldb"] {
         let file = format!("{name}.{ext}");
@@ -605,6 +694,24 @@ mod tests {
             "0.5"
         );
         assert_eq!(fs::read(dir.join("CURRENT")).unwrap(), current);
+    }
+    #[test]
+    fn media_names_follow_the_new_origin_and_keep_the_database_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let options = || rusty_leveldb::Options {
+            cmp: std::rc::Rc::new(Box::new(MediaNames)),
+            ..Default::default()
+        };
+        let name = "mineradio-custom-background-v1";
+        {
+            let mut db = rusty_leveldb::DB::open(tmp.path(), options()).unwrap();
+            db.put(&database_name(3001, name), &[7]).unwrap();
+            db.close().unwrap();
+        }
+        rebind_media(tmp.path(), 3001).unwrap();
+        let mut db = rusty_leveldb::DB::open(tmp.path(), options()).unwrap();
+        assert_eq!(db.get(&database_name(38761, name)).unwrap().as_ref(), &[7]);
+        assert!(db.get(&database_name(3001, name)).is_none());
     }
     #[test]
     fn invalid_or_locked_profile_cannot_supply_sessions() {
