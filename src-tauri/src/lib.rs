@@ -1,4 +1,22 @@
+#[cfg(feature = "tauri-desktop")]
+mod accounts;
+#[cfg(any(test, feature = "tauri-desktop"))]
+mod archive;
 pub mod desktop_core;
+#[cfg(any(test, feature = "tauri-desktop"))]
+mod drop_files;
+#[cfg(any(test, feature = "tauri-desktop"))]
+mod layout;
+#[cfg(feature = "tauri-desktop")]
+mod passport;
+#[cfg(feature = "tauri-desktop")]
+mod resources;
+#[cfg(feature = "tauri-desktop")]
+mod trial;
+#[cfg(feature = "tauri-desktop")]
+mod updates;
+#[cfg(feature = "tauri-desktop")]
+mod wallpapers;
 
 pub const TAURI_BRIDGE_SCRIPT: &str = include_str!("bridge.js");
 
@@ -6,27 +24,37 @@ pub const TAURI_BRIDGE_SCRIPT: &str = include_str!("bridge.js");
 pub fn run_desktop_app() {
     use crate::desktop_core::DesktopCore;
     use mineradio_core_types::AppPaths;
-    use mineradio_server::{ServerState, serve_tcp};
+    use mineradio_server::{ServerState, desktop::serve};
     use mineradio_win_native::DesktopIconShield;
     use serde_json::{Value, json};
     use std::path::PathBuf;
     use std::sync::Arc;
-    use tauri::{State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+    use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
     fn window_state_json(win: &WebviewWindow) -> Value {
+        let desktop = win
+            .state::<Arc<DesktopCore>>()
+            .workerw
+            .lock()
+            .unwrap()
+            .state()
+            .clone();
         let is_maximized = win.is_maximized().unwrap_or(false);
         let is_minimized = win.is_minimized().unwrap_or(false);
         let is_fullscreen = win.is_fullscreen().unwrap_or(false);
         let is_visible = win.is_visible().unwrap_or(true);
-        json!({
+        let mut state = json!({
+            "isFocused":win.is_focused().unwrap_or(false),
             "isMaximized": is_maximized,
             "isMinimized": is_minimized,
             "isFullScreen": is_fullscreen,
             "isNativeFullScreen": is_fullscreen,
             "isVisible": is_visible,
-            "isDesktopEmbedded": false,
-            "isDesktopInteractive": false,
-        })
+            "isDesktopEmbedded": desktop.active,
+            "isDesktopInteractive": desktop.interactive,
+        });
+        layout::display_state(win, &mut state);
+        state
     }
 
     #[tauri::command]
@@ -40,17 +68,60 @@ pub fn run_desktop_app() {
         Ok(window_state_json(&win))
     }
 
+    fn refresh_window_frame(win: &WebviewWindow) {
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            mineradio_win_native::frame::refresh(hwnd.0 as isize);
+            // Wake the host immediately, even if it was waiting while hidden.
+            let core = win.state::<Arc<DesktopCore>>();
+            if let Ok(scene) = core.scene.try_lock()
+                && let Some(scene) = scene.as_ref()
+            {
+                scene.realign();
+            }
+        }
+    }
+
     #[tauri::command]
     fn desktop_window_restore(win: WebviewWindow) -> Result<Value, String> {
         let _ = win.unminimize();
-        let _ = win.set_fullscreen(false);
-        let _ = win.unmaximize();
+        win.show().map_err(|e| e.to_string())?;
+        refresh_window_frame(&win);
         let _ = win.set_focus();
         Ok(window_state_json(&win))
     }
 
+    fn is_embedded(win: &WebviewWindow) -> bool {
+        win.state::<Arc<DesktopCore>>()
+            .workerw
+            .lock()
+            .unwrap()
+            .state()
+            .active
+    }
+
+    fn fullscreen(win: &WebviewWindow, enable: bool) -> Result<Value, String> {
+        if !is_embedded(win) && win.is_fullscreen().map_err(|e| e.to_string())? != enable {
+            let target = win.current_monitor().ok().flatten();
+            win.set_fullscreen(enable).map_err(|e| e.to_string())?;
+            if !enable {
+                if win.is_maximized().unwrap_or(false) {
+                    win.unmaximize().map_err(|e| e.to_string())?;
+                }
+                if let Some(monitor) = target {
+                    layout::place(win, &monitor).map_err(|e| e.to_string())?;
+                }
+            }
+            refresh_window_frame(win);
+        }
+        Ok(window_state_json(win))
+    }
+
     #[tauri::command]
     fn desktop_window_toggle_maximize(win: WebviewWindow) -> Result<Value, String> {
+        if is_embedded(&win) {
+            return Ok(window_state_json(&win));
+        }
         if win.is_maximized().unwrap_or(false) {
             win.unmaximize().map_err(|e| e.to_string())?;
         } else {
@@ -62,14 +133,12 @@ pub fn run_desktop_app() {
     #[tauri::command]
     fn desktop_window_toggle_fullscreen(win: WebviewWindow) -> Result<Value, String> {
         let next = !win.is_fullscreen().unwrap_or(false);
-        win.set_fullscreen(next).map_err(|e| e.to_string())?;
-        Ok(window_state_json(&win))
+        fullscreen(&win, next)
     }
 
     #[tauri::command]
     fn desktop_window_exit_fullscreen_windowed(win: WebviewWindow) -> Result<Value, String> {
-        win.set_fullscreen(false).map_err(|e| e.to_string())?;
-        Ok(window_state_json(&win))
+        fullscreen(&win, false)
     }
 
     #[tauri::command]
@@ -87,9 +156,9 @@ pub fn run_desktop_app() {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| state.get_close_behavior());
         if mode == "tray" {
-            let _ = win.minimize();
+            win.hide().map_err(|e| e.to_string())?;
         } else {
-            let _ = win.close();
+            win.app_handle().exit(0);
         }
         Ok(json!({ "ok": true }))
     }
@@ -104,12 +173,17 @@ pub fn run_desktop_app() {
 
     #[tauri::command]
     fn memory_get_snapshot(state: State<'_, Arc<DesktopCore>>) -> Value {
-        serde_json::to_value(state.memory_snapshot()).unwrap_or_default()
+        trial::memory_payload(&state)
     }
 
     #[tauri::command]
-    fn memory_trim_app(state: State<'_, Arc<DesktopCore>>) -> Value {
-        serde_json::to_value(state.memory_trim()).unwrap_or_default()
+    fn memory_trim_app(win: WebviewWindow, state: State<'_, Arc<DesktopCore>>) -> Value {
+        if win.is_visible().unwrap_or(true) && !win.is_minimized().unwrap_or(false) {
+            return json!({"ok":false,"skipped":true,"reason":"foreground-visible"});
+        }
+        let mut result = serde_json::to_value(state.memory_trim()).unwrap_or_default();
+        result["after"] = trial::memory_payload(&state)["snapshot"].clone();
+        result
     }
 
     #[tauri::command]
@@ -145,8 +219,22 @@ pub fn run_desktop_app() {
     }
 
     #[tauri::command]
-    fn login_easter_egg_reset(state: State<'_, Arc<DesktopCore>>) -> Result<Value, String> {
+    async fn login_easter_egg_reset(
+        win: WebviewWindow,
+        state: State<'_, Arc<DesktopCore>>,
+        api: State<'_, Arc<ServerState>>,
+        passport: State<'_, passport::Passport>,
+    ) -> Result<Value, String> {
         let status = state.easter_egg_reset()?;
+        for label in ["login-netease", "login-qq", "login-kugou"] {
+            if let Some(w) = win.get_webview_window(label) {
+                let _ = w.destroy();
+            }
+        }
+        passport::passport_cancel(win, passport).await?;
+        api.clear_sessions()
+            .await
+            .map_err(|_| "本机登录会话清理失败")?;
         Ok(serde_json::to_value(status).unwrap_or_default())
     }
 
@@ -232,13 +320,13 @@ pub fn run_desktop_app() {
         id: String,
         track: Value,
     ) -> Result<Value, String> {
-        let ok = state
+        let (ok, duplicate) = state
             .playlists
             .lock()
             .unwrap()
-            .add_track(&id, &track)
+            .add_track_result(&id, &track)
             .map_err(|e| e.to_string())?;
-        Ok(json!({ "ok": ok }))
+        Ok(json!({ "ok": ok, "duplicate":duplicate }))
     }
 
     #[tauri::command]
@@ -296,41 +384,60 @@ pub fn run_desktop_app() {
 
     #[tauri::command]
     fn wallpaper_mode_set(
+        win: WebviewWindow,
         state: State<'_, Arc<DesktopCore>>,
         enabled: bool,
-        payload: Option<Value>,
     ) -> Value {
-        let mode = payload
-            .as_ref()
-            .and_then(|p| p.get("mode"))
-            .and_then(Value::as_str)
-            .unwrap_or("desktop");
-        serde_json::to_value(state.set_wallpaper_mode(enabled, mode)).unwrap_or_default()
+        wallpapers::embed(&win, &state, enabled)
     }
 
     #[tauri::command]
     fn wallpaper_mode_status(state: State<'_, Arc<DesktopCore>>) -> Value {
-        serde_json::to_value(state.workerw.lock().unwrap().state()).unwrap_or_default()
+        wallpapers::desktop_status(&state.workerw.lock().unwrap().state())
     }
 
     #[tauri::command]
     fn full_desktop_set_software_lock(state: State<'_, Arc<DesktopCore>>, locked: bool) -> Value {
-        serde_json::to_value(state.workerw.lock().unwrap().set_software_locked(locked))
-            .unwrap_or_default()
+        let mut controller = state.workerw.lock().unwrap();
+        if !controller.state().active {
+            return json!({"ok":false});
+        }
+        controller.set_software_locked(locked);
+        json!({"ok":true,"softwareInteractionLocked":locked})
     }
 
     #[tauri::command]
     fn full_desktop_set_icons_visible(state: State<'_, Arc<DesktopCore>>, visible: bool) -> Value {
-        serde_json::to_value(state.workerw.lock().unwrap().set_icons_visible(visible))
-            .unwrap_or_default()
+        let ok = state.workerw.lock().unwrap().set_icons_visible(visible);
+        json!({"ok":ok})
     }
 
     #[tauri::command]
     fn full_desktop_icon_shields(state: State<'_, Arc<DesktopCore>>, payload: Value) {
-        let shields: Vec<DesktopIconShield> = payload
-            .get("shields")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
+        let scale = payload
+            .pointer("/viewport/scaleFactor")
+            .and_then(Value::as_f64)
+            .unwrap_or(1.)
+            .clamp(0.25, 8.);
+        let shields = payload["rects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(64)
+            .filter_map(|v| {
+                let px = |k: &str| {
+                    v[k].as_f64()
+                        .map(|n| (n.clamp(0., 65535.) * scale).round() as i32)
+                };
+                Some(DesktopIconShield {
+                    x: px("x")?,
+                    y: px("y")?,
+                    width: px("width")?,
+                    height: px("height")?,
+                    control: v["kind"] == "desktop-controls",
+                })
+            })
+            .collect();
         state.update_icon_shields(shields);
     }
 
@@ -358,11 +465,20 @@ pub fn run_desktop_app() {
     }
 
     let app_root = resolve_app_root();
-    let paths = AppPaths::resolve(&app_root);
+    let mut paths = AppPaths::resolve(&app_root);
+    if std::env::var_os("MINERADIO_USER_DATA_DIR").is_none_or(|s| s.is_empty()) {
+        paths.user_data_dir = paths.user_data_dir.with_file_name("Mineradio-Rust-Trial");
+    }
+    if std::env::var_os("MINERADIO_BEAT_CACHE_DIR").is_none_or(|s| s.is_empty()) {
+        paths.beatmap_cache_dir = trial::cache_root(&paths)
+            .map(|p| p.join("beatmaps"))
+            .unwrap_or_else(|| paths.beatmap_cache_dir.with_file_name("beatmaps-trial"));
+    }
+    let library_profile = paths.user_data_dir.join("WebView2");
     let core = Arc::new(DesktopCore::new(paths.clone()));
     let initial_fx = core.read_fx_autosave();
     let init_script = format!(
-        "window.__MINERADIO_INITIAL_FX_AUTOSAVE__ = {};\n{}",
+        "if (window.top === window) window.__MINERADIO_INITIAL_FX_AUTOSAVE__ = {};\n{}",
         serde_json::to_string(&initial_fx).unwrap_or_else(|_| "null".into()),
         TAURI_BRIDGE_SCRIPT
     );
@@ -374,20 +490,30 @@ pub fn run_desktop_app() {
         env!("CARGO_PKG_VERSION"),
     );
 
+    let library = core.local_library.clone();
+    let services = srv_state.clone();
     let port = tauri::async_runtime::block_on(async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind loopback");
+        // WebView2 storage is scoped to the origin. Prefer the same port across runs.
+        let listener = match tokio::net::TcpListener::bind("127.0.0.1:38761").await {
+            Ok(socket) => socket,
+            Err(_) => tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind loopback"),
+        };
         let port = listener.local_addr().unwrap().port();
         tauri::async_runtime::spawn(async move {
-            let _ = serve_tcp(listener, srv_state).await;
+            let _ = serve(listener, srv_state, library).await;
         });
         port
     });
 
     let core_cleanup = core.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(core)
+        .manage(services)
+        .manage(Arc::new(resources::Mounted::default()))
+        .manage(passport::Passport::default())
         .invoke_handler(tauri::generate_handler![
             desktop_window_start_drag,
             desktop_window_minimize,
@@ -399,6 +525,7 @@ pub fn run_desktop_app() {
             desktop_window_close,
             desktop_window_get_close_behavior,
             desktop_window_set_close_behavior,
+            archive::fx_archive,
             fx_autosave_save,
             memory_get_snapshot,
             memory_trim_app,
@@ -413,6 +540,24 @@ pub fn run_desktop_app() {
             built_in_playlist_add_track,
             built_in_playlist_remove_track,
             built_in_playlist_reorder_track,
+            trial::local_library_pick,
+            accounts::provider_login,
+            wallpapers::wallpaper_library,
+            updates::trial_update,
+            wallpapers::scene_control,
+            trial::memory_configure,
+            trial::memory_purge,
+            passport::passport_begin,
+            passport::passport_reply,
+            resources::scene_resources,
+            wallpapers::desktop_pointer,
+            passport::passport_cancel,
+            trial::lyric_cache,
+            trial::cache_settings,
+            trial::restart_trial,
+            trial::global_hotkeys,
+            trial::desktop_lyrics,
+            trial::move_lyrics,
             local_library_list,
             local_library_lyric,
             update_get_state,
@@ -423,17 +568,62 @@ pub fn run_desktop_app() {
             full_desktop_icon_shields,
         ])
         .setup(move |app| {
+            trial::setup_tray(app)?;
             let url = format!("http://127.0.0.1:{port}/").parse().unwrap();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                .data_directory(library_profile)
+                .on_navigation(move |url| {
+                    url.scheme() == "http"
+                        && url.host_str() == Some("127.0.0.1")
+                        && url.port() == Some(port)
+                        && matches!(url.path(), "/" | "/index.html")
+                })
                 .title("Mineradio")
                 .inner_size(1280.0, 720.0)
-                .min_inner_size(960.0, 540.0)
                 .decorations(false)
+                .visible(false)
                 .transparent(true)
+                .shadow(false)
+                .background_color(tauri::window::Color(0, 0, 0, 0))
                 .resizable(true)
                 .center()
                 .initialization_script(&init_script)
                 .build()?;
+            #[cfg(windows)]
+            let native_handle = main.hwnd()?.0 as isize;
+            if let Some(monitor) = main.current_monitor()?.or(main.primary_monitor()?) {
+                layout::place(&main, &monitor)?;
+            }
+            #[cfg(windows)]
+            mineradio_win_native::frame::install(native_handle);
+            main.show()?;
+            trial::start_memory_timer(main.clone());
+            wallpapers::track_desktop(main.clone());
+            let handle = app.handle().clone();
+            main.on_window_event(move |event| {
+                if let tauri::WindowEvent::DragDrop(event) = event
+                    && let Some(win) = handle.get_webview_window("main")
+                {
+                    drop_files::handle(&win, event);
+                }
+                #[cfg(windows)]
+                if matches!(
+                    event,
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+                ) {
+                    mineradio_win_native::corners::sync_main(native_handle);
+                }
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if handle.state::<Arc<DesktopCore>>().get_close_behavior() == "tray" {
+                        api.prevent_close();
+                        if let Some(win) = handle.get_webview_window("main") {
+                            let _ = win.hide();
+                        }
+                    } else {
+                        handle.exit(0);
+                    }
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())

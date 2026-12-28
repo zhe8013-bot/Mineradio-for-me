@@ -1,0 +1,16 @@
+{
+  "identifier": "desktop-lyrics",
+  "description": "Allow only dragging the lyrics overlay.",
+  "local": true,
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*"
+    ]
+  },
+  "windows": [
+    "lyrics"
+  ],
+  "permissions": [
+    "allow-move-lyrics"
+  ]
+}

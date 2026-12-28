@@ -73,7 +73,11 @@ impl NeteaseProvider {
     }
 
     pub async fn eapi_post(&self, api_path: &str, mut body: Value) -> Result<Value, ProviderError> {
-        let cookie = self.cookies.get();
+        let cookie = if api_path.starts_with("/api/login/qrcode/") {
+            String::new()
+        } else {
+            self.cookies.get()
+        };
         if let Some(obj) = body.as_object_mut() {
             obj.insert(
                 "header".into(),
@@ -103,11 +107,28 @@ impl NeteaseProvider {
             .send()
             .await?;
         let status = resp.status();
+        let session = if api_path == "/api/login/qrcode/client/login" && status.is_success() {
+            resp.cookies()
+                .find(|cookie| cookie.name() == "MUSIC_U" && !cookie.value().is_empty())
+                .map(|cookie| format!("MUSIC_U={}", cookie.value()))
+        } else {
+            None
+        };
         let text = resp.text().await?;
         if !status.is_success() {
             return Err(ProviderError::Upstream(format!("Netease HTTP {status}")));
         }
-        Ok(serde_json::from_str(&text)?)
+        let mut value: Value = serde_json::from_str(&text)?;
+        if api_path == "/api/login/qrcode/client/login" && value["code"] == 803 {
+            value["hasCookie"] = json!(session.is_some());
+        }
+        if value["code"] == 803
+            && let Some(session) = session
+        {
+            self.set_cookie(&session)
+                .map_err(|_| ProviderError::Upstream("Session storage unavailable".into()))?;
+        }
+        Ok(value)
     }
 
     pub async fn search(
@@ -162,7 +183,9 @@ impl NeteaseProvider {
 
     pub async fn login_status(&self) -> Result<Value, ProviderError> {
         if !self.has_login_cookie() {
-            return Ok(json!({ "loggedIn": false, "account": null, "profile": null }));
+            return Ok(
+                json!({"loggedIn":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP"}),
+            );
         }
         let body = self
             .eapi_post("/api/w/nuser/account/get", json!({}))
@@ -170,7 +193,10 @@ impl NeteaseProvider {
         let logged_in = body.pointer("/profile/userId").is_some();
         Ok(json!({
             "loggedIn": logged_in,
-            "account": body.get("account"),
+            "userId": body.pointer("/profile/userId"),
+            "nickname":body.pointer("/profile/nickname"),
+            "avatar":body.pointer("/profile/avatarUrl"),
+            "vipType":body.pointer("/profile/vipType"),
             "profile": body.get("profile"),
         }))
     }
@@ -187,11 +213,21 @@ impl NeteaseProvider {
     }
 
     pub async fn login_qr_check(&self, unikey: &str) -> Result<Value, ProviderError> {
-        self.eapi_post(
-            "/api/login/qrcode/client/login",
-            json!({ "key": unikey, "type": 1 }),
-        )
-        .await
+        let check = || {
+            self.eapi_post(
+                "/api/login/qrcode/client/login",
+                json!({ "key": unikey, "type": 1 }),
+            )
+        };
+        let first = check().await?;
+        if first["code"] == 803
+            && first["hasCookie"] != true
+            && let Ok(retry) = check().await
+            && retry["hasCookie"] == true
+        {
+            return Ok(retry);
+        }
+        Ok(first)
     }
 
     pub async fn user_playlists(

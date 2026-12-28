@@ -13,3 +13,12 @@ pub use wallpaper_library::{
     WallpaperEngineLibrary, WallpaperProjectEntry, validate_scene_package,
 };
 pub use workerw::{DesktopModeState, WorkerWController};
+pub mod corners;
+pub mod engine_trust;
+#[cfg(windows)]
+pub mod frame;
+pub mod glass;
+pub mod resources;
+pub mod scene_window;
+pub mod silent_scene;
+pub mod steam;

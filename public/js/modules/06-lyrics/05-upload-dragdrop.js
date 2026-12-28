@@ -235,6 +235,19 @@ function toggleUploadPanel(event) {
   else openUploadPanel();
 }
 function triggerUploadInput(kind) {
+  var desktop = window.desktopWindow;
+  if (kind !== 'cover' && desktop && typeof desktop.pickLocalMusic === 'function') {
+    closeUploadPanel();
+    desktop.pickLocalMusic(kind === 'folder').then(function (result) {
+      if (result.canceled) return;
+      if (!result.ok || !result.tracks.length) return showToast('没有找到可导入的音乐');
+      importLocalAudioSongs(result.tracks, { mode: kind });
+      return desktop.listLocalMusicLibrary().then(function (library) {
+        persistentLocalLibraryTracks = library.tracks.map(cloneSong);
+      });
+    }).catch(function () { showToast('本地音乐导入失败'); });
+    return;
+  }
   var id = kind === 'cover' ? 'cover-input' : (kind === 'folder' ? 'folder-input' : 'file-input');
   var input = document.getElementById(id);
   if (!input) {

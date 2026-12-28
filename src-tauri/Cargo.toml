@@ -6,12 +6,13 @@ license.workspace = true
 
 [features]
 default = []
-tauri-desktop = ["dep:tauri", "dep:tauri-build", "dep:mineradio-server", "dep:tokio"]
+tauri-desktop = ["dep:tauri", "dep:tauri-build", "dep:mineradio-server", "dep:tokio", "dep:tauri-plugin-global-shortcut", "dep:rfd","dep:mineradio-providers","dep:md-5","dep:rand","dep:url"]
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true }
 
 [dependencies]
+base64.workspace = true
 mineradio-audio = { path = "../crates/audio" }
 mineradio-core-types = { path = "../crates/core-types" }
 mineradio-server = { path = "../crates/server", optional = true }
@@ -20,3 +21,13 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", optional = true, features = ["tray-icon"] }
 tokio = { workspace = true, optional = true }
+
+tauri-plugin-global-shortcut = { version = "2", optional = true }
+sha2.workspace = true
+md-5 = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+mineradio-providers = { path = "../crates/providers", optional=true }
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", optional = true, default-features = false }

@@ -1566,6 +1566,7 @@
               onclick="toggleQQCookiePanel()">手动导入</button>
             <button id="qishui-qr-mode-btn" class="modal-btn" type="button"
               onclick="toggleQishuiQrMode()">改用抖音扫码</button>
+            <button id="netease-official-login" type="button" class="modal-btn" style="display:none" onclick="openNeteaseWebLogin()">打开官方页面</button>
             <button id="refresh-qr-btn" class="modal-btn primary" onclick="startSelectedLoginConnection()">开始登录</button>
           </div>
         </div>
@@ -1706,7 +1707,7 @@
           <div>
             <div class="wallpaper-engine-kicker">LOCAL WALLPAPER LIBRARY</div>
             <h2 id="wallpaper-engine-modal-title">Wallpaper Engine 壁纸导入</h2>
-            <p>只建立本地索引，不复制大型项目；Video 直接播放，Scene 项目与有效 PKGV 场景包由本机 Wallpaper Engine 原生引擎实时运行。</p>
+            <p>视频和图片直接播放。Scene 优先使用已验证的 Wallpaper Engine，也可使用内置渲染。</p>
           </div>
           <button class="wallpaper-engine-close" type="button" onclick="closeWallpaperEngineLibrary()" aria-label="关闭">×</button>
         </div>
@@ -1718,7 +1719,10 @@
           <button class="fx-mini-btn ghost" type="button" onclick="refreshWallpaperEngineLibrary()">刷新识别</button>
           <button class="fx-mini-btn ghost" type="button" onclick="restoreHiddenWallpaperEngineItems()">恢复隐藏</button>
         </div>
-        <div id="wallpaper-engine-library-status" class="wallpaper-engine-library-status">等待识别本机 Wallpaper Engine 库</div>
+        <div class="wallpaper-engine-runtime-row">
+          <button id="wallpaper-engine-choose-runtime" class="fx-mini-btn ghost" type="button" hidden onclick="chooseWallpaperEngineRuntime()">选择引擎</button>
+          <div id="wallpaper-engine-library-status" class="wallpaper-engine-library-status">等待识别本机 Wallpaper Engine 库</div>
+        </div>
         <div id="wallpaper-engine-manual-roots" class="wallpaper-engine-manual-roots"></div>
         <div id="wallpaper-engine-grid" class="wallpaper-engine-grid" aria-live="polite"></div>
         <div id="wallpaper-engine-details-drawer" class="wallpaper-engine-details-drawer" aria-hidden="true"

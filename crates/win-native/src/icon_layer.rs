@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub struct DesktopIconShield {
     pub x: i32,
     pub y: i32,
+    #[serde(default)]
+    pub control: bool,
     pub width: i32,
     pub height: i32,
 }
@@ -15,6 +17,8 @@ pub struct IconLayerController {
     over_software_ui: bool,
     over_desktop_controls: bool,
     lyrics_click_through: bool,
+    #[cfg(windows)]
+    front: Option<bool>,
 }
 
 impl IconLayerController {
@@ -65,5 +69,61 @@ impl IconLayerController {
     pub fn set_window_click_through(&mut self, _hwnd: isize, click_through: bool) -> bool {
         self.lyrics_click_through = click_through;
         true
+    }
+}
+
+#[cfg(windows)]
+impl IconLayerController {
+    pub fn sync_desktop(&mut self, handle: isize, mode: &crate::DesktopModeState) {
+        use windows::Win32::{
+            Foundation::{HWND, POINT, RECT},
+            Graphics::Gdi::ScreenToClient,
+            UI::WindowsAndMessaging::*,
+        };
+        if !mode.active || !mode.interactive {
+            self.front = None;
+            return;
+        }
+        unsafe {
+            let win = HWND(handle as _);
+            if GetParent(win).ok().map(|p| p.0 as isize) != Some(mode.workerw_hwnd) {
+                return;
+            }
+            let mut point = POINT::default();
+            let mut rect = RECT::default();
+            if GetCursorPos(&mut point).is_err()
+                || !ScreenToClient(win, &mut point).as_bool()
+                || GetClientRect(win, &mut rect).is_err()
+            {
+                return;
+            }
+            let (x, y) = (point.x, point.y);
+            let inside = x >= 0 && y >= 0 && x < rect.right && y < rect.bottom;
+            let controls = x >= rect.right - 145 && y < 100;
+            let hit = self.shields.iter().any(|s| {
+                (!mode.software_locked || s.control)
+                    && x >= s.x
+                    && y >= s.y
+                    && x < s.x.saturating_add(s.width)
+                    && y < s.y.saturating_add(s.height)
+            });
+            let front = inside && (controls || hit || !mode.icons_visible && !mode.software_locked);
+            if self.front == Some(front) {
+                return;
+            }
+            if SetWindowPos(
+                win,
+                if front { HWND_TOP } else { HWND_BOTTOM },
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+            )
+            .is_ok()
+            {
+                self.front = Some(front);
+            }
+        }
     }
 }

@@ -9,18 +9,27 @@ use mineradio_win_native::{
 };
 use serde_json::{Value, json};
 use std::fs;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const CURRENT_FX_AUTOSAVE_MAX_BYTES: usize = 12 * 1024 * 1024;
 
 pub struct DesktopCore {
+    #[cfg(feature = "tauri-desktop")]
+    pub scene: Mutex<Option<crate::wallpapers::Scene>>,
+    #[cfg(feature = "tauri-desktop")]
+    pub scene_sequence: Arc<std::sync::atomic::AtomicU64>,
+    pub wallpaper_index: Mutex<mineradio_win_native::wallpaper_library::ProjectIndex>,
+    pub trim_background: std::sync::atomic::AtomicBool,
+    pub pending_cache: Mutex<Option<std::path::PathBuf>>,
     pub paths: AppPaths,
     pub playlists: Mutex<BuiltInPlaylistLibrary>,
-    pub local_library: Mutex<LocalMusicLibrary>,
+    pub local_library: Arc<Mutex<LocalMusicLibrary>>,
     pub easter_egg: Mutex<LoginEasterEggGate>,
     pub dwm: Mutex<WallpaperEngineDwmManager>,
     pub workerw: Mutex<WorkerWController>,
     pub icon_layer: Mutex<IconLayerController>,
+    #[cfg(feature = "tauri-desktop")]
+    pub update_lock: tokio::sync::Mutex<()>,
     pub update_state: Mutex<UpdateStatusSnapshot>,
 }
 
@@ -32,13 +41,22 @@ impl DesktopCore {
         let _ = easter_egg.initialize();
 
         Self {
+            #[cfg(feature = "tauri-desktop")]
+            scene: Mutex::new(None),
+            #[cfg(feature = "tauri-desktop")]
+            scene_sequence: Default::default(),
+            wallpaper_index: Default::default(),
+            trim_background: std::sync::atomic::AtomicBool::new(false),
+            pending_cache: Mutex::new(None),
             paths,
             playlists: Mutex::new(playlists),
-            local_library: Mutex::new(local_library),
+            local_library: Arc::new(Mutex::new(local_library)),
             easter_egg: Mutex::new(easter_egg),
             dwm: Mutex::new(WallpaperEngineDwmManager::new()),
             workerw: Mutex::new(WorkerWController::new()),
             icon_layer: Mutex::new(IconLayerController::default()),
+            #[cfg(feature = "tauri-desktop")]
+            update_lock: tokio::sync::Mutex::new(()),
             update_state: Mutex::new(UpdateStatusSnapshot {
                 supported: cfg!(windows),
                 status: UpdateStatus::Idle,
@@ -128,6 +146,12 @@ impl DesktopCore {
     }
 
     pub fn shutdown_cleanup(&self) {
+        #[cfg(feature = "tauri-desktop")]
+        {
+            self.scene_sequence
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            drop(self.scene.lock().unwrap().take());
+        }
         self.dwm.lock().unwrap().unregister();
         self.workerw.lock().unwrap().set_enabled(false, "windowed");
     }

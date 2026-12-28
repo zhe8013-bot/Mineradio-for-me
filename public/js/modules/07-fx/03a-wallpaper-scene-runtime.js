@@ -62,6 +62,12 @@ async function startWallpaperScene(item, token) {
       if (!current.composited) reject(error);
       else if (valid()) {
         stopWallpaperScene();
+        var runtime = typeof wallpaperEngineLibrarySnapshot !== 'undefined' && wallpaperEngineLibrarySnapshot && wallpaperEngineLibrarySnapshot.runtime;
+        if (runtime && typeof runtime.nativeVerified === 'boolean') {
+          wallpaperEngineRuntimeError = '内置渲染暂不支持此场景';
+          wallpaperEngineLayerFailed(item, 'engine', token);
+          return;
+        }
         startWallpaperEngineExternalBackground(item, token).catch(function (e) {
           if (token !== wallpaperEngineLayerToken) return;
           wallpaperEngineRuntimeError = wallpaperEngineRuntimeErrorText(e);

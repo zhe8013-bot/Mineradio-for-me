@@ -252,7 +252,11 @@ function syncWallpaperEngineControlGlassSurface(force) {
     && rect.width >= 2 && rect.height >= 2
     && rect.right > 0 && rect.bottom > 0
     && rect.left < window.innerWidth && rect.top < window.innerHeight;
-  syncWallpaperEngineGlassSamplerGeometry(rect, radius, visible, surfaceActive);
+  if (api.nativeWallpaperGlass) {
+    surfaceActive = surfaceActive && visible;
+  } else {
+    syncWallpaperEngineGlassSamplerGeometry(rect, radius, visible, surfaceActive);
+  }
   var geometryKey = [
     sessionId,
     surfaceActive ? 1 : 0,
@@ -264,7 +268,7 @@ function syncWallpaperEngineControlGlassSurface(force) {
     Math.round(window.innerWidth * 10),
     Math.round(window.innerHeight * 10)
   ].join(':');
-  if (!force && geometryKey === controlGlassState.dwmGeometryKey) return true;
+  if ((!force || api.nativeWallpaperGlass) && geometryKey === controlGlassState.dwmGeometryKey) return true;
   controlGlassState.dwmGeometryKey = geometryKey;
   controlGlassState.dwmGeometryLastAt = now;
   api.updateWallpaperEngineGlassSurface({

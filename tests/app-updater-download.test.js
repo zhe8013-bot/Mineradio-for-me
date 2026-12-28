@@ -43,6 +43,8 @@ for (const scenario of ['valid', 'corrupt', 'mirror-corrupt']) {
       appUpdateConfigPath: configPath,
       onQuit: () => assert.fail('download must not schedule unattended installation'),
     });
+    // NSIS always consumes the Windows channel, including on Linux CI.
+    updater._testOnlyOptions = { platform: "win32" };
     updater.logger = null;
     updater.httpExecutor = new NodeHttpExecutor();
     updater.httpExecutor.createRequest = (options, callback) => http.request({

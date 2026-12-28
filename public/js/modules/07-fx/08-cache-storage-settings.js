@@ -41,6 +41,11 @@ function applyMineradioCacheSettings(snapshot) {
   setMineradioCacheStorageText('cache-storage-userdata-size', formatMineradioCacheBytes(usage.userDataBytes));
   var restartButton = mineradioCacheStorageNode('cache-storage-restart');
   if (restartButton) restartButton.hidden = !settings.restartRequired;
+  if (settings.trial) {
+    setMineradioCacheStorageText('cache-storage-note', (settings.restartRequired ? '歌词目录已切换，重启后切换节拍目录。' : '') +
+      '试用版保留独立的 WebView2 数据目录。C 盘禁用节拍磁盘缓存，可选择其他盘。');
+    return;
+  }
   setMineradioCacheStorageText(
     'cache-storage-note',
     settings.restartRequired

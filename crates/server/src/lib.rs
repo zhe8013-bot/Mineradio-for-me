@@ -1,3 +1,7 @@
+mod catalog;
+pub use mineradio_providers::KugouProvider;
+pub mod desktop;
+pub mod releases;
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -8,22 +12,23 @@ use axum::{Json, Router};
 use mineradio_audio::TrackDecryptor;
 use mineradio_core_types::{
     AppPaths, AppVersionResponse, AppVersionUpdateInfo, LoginEasterEggGate, UpdateConfig,
-    atomic_write_json,
 };
 use mineradio_cuefield::{
     TransitionRequest, append_feedback, plan_transition, read_feedback_stats,
 };
-use mineradio_providers::{
-    HttpRuntime, KugouProvider, NeteaseProvider, QishuiProvider, QqProvider,
-};
+use mineradio_providers::{HttpRuntime, NeteaseProvider, QishuiProvider, QqProvider};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fs;
+mod beatmap_cache;
+use beatmap_cache::{beatmap_cache_get, beatmap_cache_post, beatmap_cache_status};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use tower_http::services::{ServeDir, ServeFile};
 
 pub struct ServerState {
+    pub wallpaper_files: RwLock<HashMap<(String, String), PathBuf>>,
+    qr_tokens: tokio::sync::Mutex<HashMap<String, (String, std::time::Instant)>>,
+    listen_lock: tokio::sync::Mutex<()>,
     pub paths: AppPaths,
     pub version: String,
     pub update_config: UpdateConfig,
@@ -39,12 +44,27 @@ pub struct ServerState {
 }
 
 impl ServerState {
+    pub async fn clear_sessions(&self) -> std::io::Result<()> {
+        let mut pending = self.qr_tokens.lock().await;
+        pending.clear();
+        let results = [
+            self.netease.clear_cookie(),
+            self.qq.clear_cookie(),
+            self.kugou.clear_cookie(),
+            self.qishui.clear_cookie(),
+        ];
+        results.into_iter().collect()
+    }
+
     pub fn new(app_root: impl Into<PathBuf>, version: impl Into<String>) -> Arc<Self> {
         let root = app_root.into();
         let paths = AppPaths::resolve(&root);
         let http = HttpRuntime::new();
         let easter_egg = LoginEasterEggGate::from_state_file(paths.login_easter_egg_file());
         Arc::new(Self {
+            wallpaper_files: Default::default(),
+            qr_tokens: Default::default(),
+            listen_lock: tokio::sync::Mutex::new(()),
             netease: NeteaseProvider::new(http.clone(), paths.netease_cookie_file()),
             qq: QqProvider::new(http.clone(), paths.qq_cookie_file()),
             kugou: KugouProvider::new(http.clone(), paths.kugou_cookie_file()),
@@ -69,6 +89,9 @@ impl ServerState {
         let http = HttpRuntime::new();
         let easter_egg = LoginEasterEggGate::from_state_file(paths.login_easter_egg_file());
         Arc::new(Self {
+            wallpaper_files: Default::default(),
+            qr_tokens: Default::default(),
+            listen_lock: tokio::sync::Mutex::new(()),
             netease: NeteaseProvider::new(http.clone(), paths.netease_cookie_file()),
             qq: QqProvider::new(http.clone(), paths.qq_cookie_file()),
             kugou: KugouProvider::new(http.clone(), paths.kugou_cookie_file()),
@@ -159,18 +182,14 @@ async fn app_version(State(state): State<Arc<ServerState>>) -> Json<AppVersionRe
 }
 
 async fn update_latest(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    Json(json!({
-        "ok": true,
-        "configured": !state.update_config.disabled,
-        "currentVersion": state.version,
-        "latestVersion": state.version,
-        "hasUpdate": false,
-        "releaseUrl": format!(
-            "https://github.com/{}/{}/releases",
-            state.update_config.owner, state.update_config.repo
-        ),
-        "notes": []
-    }))
+    let result = state.newer_release().await;
+    let latest = result.as_ref().ok().and_then(|r| r.as_ref());
+    let url = releases::RELEASES;
+    Json(
+        json!({"ok":result.is_ok(),"configured":!state.update_config.disabled,"currentVersion":state.version,
+    "latestVersion":latest.map(|i|&i.version).unwrap_or(&state.version),"updateAvailable":latest.is_some(),"hasUpdate":latest.is_some(),
+    "release":{"htmlUrl":url,"downloadPageUrl":url,"summary":result.as_ref().err()},"error":result.as_ref().err()}),
+    )
 }
 
 async fn platform_capabilities(State(state): State<Arc<ServerState>>) -> Json<Value> {
@@ -345,146 +364,15 @@ async fn discover_home(State(state): State<Arc<ServerState>>) -> Json<Value> {
     }))
 }
 
-async fn weather_ip_location() -> Json<Value> {
-    Json(json!({
-        "ok": true,
-        "location": {
-            "name": "上海",
-            "country": "China",
-            "latitude": 31.2304,
-            "longitude": 121.4737,
-            "timezone": "Asia/Shanghai"
-        }
-    }))
-}
-
-async fn weather_radio(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    let songs = state
-        .netease
-        .search("夜晚 治愈 轻音乐", 12, 0, 1)
-        .await
-        .ok()
-        .and_then(|b| {
-            b.pointer("/result/songs")
-                .and_then(Value::as_array)
-                .cloned()
-        })
-        .unwrap_or_default()
-        .iter()
-        .map(map_netease_song)
-        .collect::<Vec<_>>();
-
-    Json(json!({
-        "ok": true,
-        "weather": {
-            "city": "上海",
-            "temperature": 21.0,
-            "condition": "clear",
-            "label": "晴朗微风"
-        },
-        "radio": {
-            "title": "晚风漫游电台",
-            "subtitle": "由 Rust 本地内核驱动的实时氛围推荐",
-            "seedQueries": ["夜晚 治愈 轻音乐"],
-            "songs": songs
-        }
-    }))
-}
-
-async fn beatmap_cache_status(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    let dir = &state.paths.beatmap_cache_dir;
-    let available = dir.exists() || fs::create_dir_all(dir).is_ok();
-    Json(json!({
-        "enabled": available,
-        "dir": dir.to_string_lossy(),
-        "reason": if available { "" } else { "TARGET_DRIVE_UNAVAILABLE" }
-    }))
-}
-
-fn beatmap_file_for_key(state: &ServerState, key: &str) -> Option<PathBuf> {
-    let safe: String = key
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-        .take(128)
-        .collect();
-    if safe.is_empty() {
-        return None;
-    }
-    Some(state.paths.beatmap_cache_dir.join(format!("{safe}.json")))
-}
-
-async fn beatmap_cache_get(
-    State(state): State<Arc<ServerState>>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Response {
-    let Some(key) = q.get("key") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "MISSING_KEY" })),
-        )
-            .into_response();
-    };
-    let Some(file) = beatmap_file_for_key(&state, key) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "INVALID_KEY" })),
-        )
-            .into_response();
-    };
-    match fs::read_to_string(&file)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-    {
-        Some(entry) => Json(json!({ "hit": true, "entry": entry })).into_response(),
-        None => Json(json!({ "hit": false })).into_response(),
-    }
-}
-
-async fn beatmap_cache_post(
-    State(state): State<Arc<ServerState>>,
-    Json(body): Json<Value>,
-) -> Response {
-    let Some(key) = body.get("key").and_then(Value::as_str) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "MISSING_KEY" })),
-        )
-            .into_response();
-    };
-    let Some(file) = beatmap_file_for_key(&state, key) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "INVALID_KEY" })),
-        )
-            .into_response();
-    };
-    match atomic_write_json(&file, &body) {
-        Ok(()) => Json(json!({ "ok": true, "key": key })).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": e.to_string() })),
-        )
-            .into_response(),
-    }
-}
-
 async fn cuefield_transition(
     State(state): State<Arc<ServerState>>,
     Json(mut req): Json<TransitionRequest>,
 ) -> Json<Value> {
-    if req.from_map.is_null()
-        && let Some(file) = beatmap_file_for_key(&state, &req.from_key)
-        && let Ok(raw) = fs::read_to_string(file)
-        && let Ok(val) = serde_json::from_str::<Value>(&raw)
-    {
-        req.from_map = val.get("map").cloned().unwrap_or(val);
+    if req.from_map.is_null() {
+        req.from_map = beatmap_cache::read_map(&state, &req.from_key);
     }
-    if req.to_map.is_null()
-        && let Some(file) = beatmap_file_for_key(&state, &req.to_key)
-        && let Ok(raw) = fs::read_to_string(file)
-        && let Ok(val) = serde_json::from_str::<Value>(&raw)
-    {
-        req.to_map = val.get("map").cloned().unwrap_or(val);
+    if req.to_map.is_null() {
+        req.to_map = beatmap_cache::read_map(&state, &req.to_key);
     }
     let plan = plan_transition(&req);
     Json(serde_json::to_value(plan).unwrap_or_else(|_| json!({ "ok": false })))
@@ -521,7 +409,10 @@ async fn netease_login_status(State(state): State<Arc<ServerState>>) -> Response
 }
 
 async fn netease_logout(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    let _ = state.netease.clear_cookie();
+    state.qr_tokens.lock().await.remove("netease");
+    if state.netease.clear_cookie().is_err() {
+        return Json(json!({"ok":false,"error":"STORAGE_UNAVAILABLE"}));
+    }
     Json(json!({ "ok": true }))
 }
 
@@ -687,22 +578,43 @@ async fn netease_playlist_tracks(
     match state.netease.playlist_detail(id).await {
         Ok(v) => {
             let pl = v.get("playlist").unwrap_or(&Value::Null);
-            let tracks = pl
-                .get("tracks")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
+            let all = pl["tracks"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let total = all.len();
+            let offset = q
+                .get("offset")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            let requested = q
+                .get("limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            let paged = requested > 0 || offset > 0;
+            let limit = if requested > 0 {
+                requested.min(1000)
+            } else if paged {
+                48
+            } else {
+                total
+            };
+            let tracks = all
                 .iter()
+                .skip(offset)
+                .take(limit)
                 .map(map_netease_song)
                 .collect::<Vec<_>>();
+            let next = offset.saturating_add(tracks.len());
             Json(json!({
                 "playlist": {
                     "id": id,
                     "name": pl.get("name").and_then(Value::as_str).unwrap_or(""),
                     "cover": pl.get("coverImgUrl").and_then(Value::as_str).unwrap_or(""),
-                    "trackCount": tracks.len(),
+                    "trackCount": total,
                 },
-                "tracks": tracks,
+                "tracks": tracks, "total": total, "partial": paged, "offset":offset,
+                "limit":limit, "nextOffset":next, "hasMore":next<total,
             }))
             .into_response()
         }
@@ -726,8 +638,10 @@ async fn qq_login_status(State(state): State<Arc<ServerState>>) -> Response {
 }
 
 async fn qq_logout(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    let _ = state.qq.clear_cookie();
-    Json(json!({ "ok": true }))
+    if state.qq.clear_cookie().is_err() {
+        return Json(json!({"ok":false,"error":"STORAGE_UNAVAILABLE"}));
+    }
+    Json(json!({"provider":"qq","ok":true,"loggedIn":false}))
 }
 
 async fn qq_search(
@@ -739,8 +653,20 @@ async fn qq_search(
         .or_else(|| q.get("q"))
         .cloned()
         .unwrap_or_default();
-    let page = q.get("page").and_then(|s| s.parse().ok()).unwrap_or(1);
-    let limit = q.get("limit").and_then(|s| s.parse().ok()).unwrap_or(12);
+    let limit = q
+        .get("limit")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(12)
+        .clamp(1, 100);
+    let offset = q
+        .get("offset")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let page = q
+        .get("page")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| (offset / limit).saturating_add(1))
+        .max(1);
     match state.qq.search(&kw, page, limit).await {
         Ok(v) => {
             let list = v
@@ -748,51 +674,14 @@ async fn qq_search(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let songs: Vec<Value> = list
-                .iter()
-                .map(|s| {
-                    let singers = s
-                        .get("singer")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|a| a.get("name").and_then(Value::as_str))
-                                .collect::<Vec<_>>()
-                                .join(" / ")
-                        })
-                        .unwrap_or_default();
-                    let album_mid = s
-                        .pointer("/album/mid")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let cover = if album_mid.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            "https://y.gtimg.cn/music/photo_new/T002R300x300M000{album_mid}.jpg"
-                        )
-                    };
-                    json!({
-                        "provider": "qq",
-                        "source": "qq",
-                        "type": "qq",
-                        "id": s.get("mid").or_else(|| s.get("id")).cloned().unwrap_or(Value::Null),
-                        "mid": s.get("mid").and_then(Value::as_str).unwrap_or(""),
-                        "name": s.get("name").or_else(|| s.get("title")).and_then(Value::as_str).unwrap_or(""),
-                        "artist": singers,
-                        "album": s.pointer("/album/name").and_then(Value::as_str).unwrap_or(""),
-                        "cover": cover,
-                        "duration": s.get("interval").and_then(Value::as_u64).unwrap_or(0) * 1000,
-                    })
-                })
-                .collect();
-            let count = songs.len() as u32;
+            let count = list.len() as u32;
+            let songs = catalog::platforms::songs("qq", &list);
             Json(json!({
                 "provider": "qq",
                 "songs": songs,
-                "offset": 0,
+                "offset": offset,
                 "limit": limit,
-                "nextOffset": count,
+                "nextOffset": offset.saturating_add(count),
                 "hasMore": count >= limit,
             }))
             .into_response()
@@ -806,12 +695,14 @@ async fn qq_search(
 }
 
 async fn kugou_login_status(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    Json(state.kugou.login_status())
+    Json(state.kugou.account_status().await)
 }
 
 async fn kugou_logout(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    let _ = state.kugou.clear_cookie();
-    Json(json!({ "ok": true }))
+    if state.kugou.clear_cookie().is_err() {
+        return Json(json!({"ok":false,"error":"STORAGE_UNAVAILABLE"}));
+    }
+    Json(json!({"provider":"kugou","ok":true,"loggedIn":false}))
 }
 
 async fn kugou_search(
@@ -823,8 +714,20 @@ async fn kugou_search(
         .or_else(|| q.get("q"))
         .cloned()
         .unwrap_or_default();
-    let page = q.get("page").and_then(|s| s.parse().ok()).unwrap_or(1);
-    let limit = q.get("limit").and_then(|s| s.parse().ok()).unwrap_or(12);
+    let limit = q
+        .get("limit")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(12)
+        .clamp(1, 100);
+    let offset = q
+        .get("offset")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let page = q
+        .get("page")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| (offset / limit).saturating_add(1))
+        .max(1);
     match state.kugou.search(&kw, page, limit).await {
         Ok(v) => {
             let list = v
@@ -832,25 +735,9 @@ async fn kugou_search(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let songs: Vec<Value> = list
-                .iter()
-                .map(|s| {
-                    let hash = s.get("FileHash").and_then(Value::as_str).unwrap_or("");
-                    json!({
-                        "provider": "kugou",
-                        "source": "kugou",
-                        "type": "song",
-                        "id": hash,
-                        "hash": hash,
-                        "fileHash": hash,
-                        "name": s.get("SongName").and_then(Value::as_str).unwrap_or(""),
-                        "artist": s.get("SingerName").and_then(Value::as_str).unwrap_or(""),
-                        "album": s.get("AlbumName").and_then(Value::as_str).unwrap_or(""),
-                        "duration": s.get("Duration").and_then(Value::as_u64).unwrap_or(0) * 1000,
-                    })
-                })
-                .collect();
-            Json(json!({ "provider": "kugou", "songs": songs })).into_response()
+            let count = list.len() as u32;
+            let songs = catalog::platforms::songs("kugou", &list);
+            Json(json!({ "provider": "kugou", "songs": songs,"offset": offset,"limit":limit,"nextOffset":offset.saturating_add(count),"hasMore":count>=limit })).into_response()
         }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -861,32 +748,36 @@ async fn kugou_search(
 }
 
 async fn qishui_status(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    Json(state.qishui.status_snapshot())
+    if !state.qishui.has_login_cookie() {
+        return Json(state.qishui.status_snapshot());
+    }
+    Json(
+        match state.qishui.verify_session(&state.qishui.cookie()).await {
+            Ok(v) => {
+                let mut info = state.qishui.status_snapshot();
+                if let (Some(fields), Some(profile)) = (info.as_object_mut(), v.as_object()) {
+                    fields.extend(profile.clone());
+                }
+                info
+            }
+            Err(mineradio_providers::ProviderError::Unauthorized) => {
+                json!({"provider":"qishui","loggedIn":false,"reauthRequired":true})
+            }
+            Err(_) => {
+                json!({"provider":"qishui","loggedIn":false,"stale":true,"error":"ACCOUNT_CHECK_FAILED"})
+            }
+        },
+    )
 }
 
 async fn qishui_logout(State(state): State<Arc<ServerState>>) -> Json<Value> {
-    let _ = state.qishui.clear_cookie();
-    Json(json!({ "ok": true }))
-}
-
-async fn qishui_search(
-    State(state): State<Arc<ServerState>>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Response {
-    let kw = q
-        .get("keywords")
-        .or_else(|| q.get("q"))
-        .cloned()
-        .unwrap_or_default();
-    let cursor = q.get("cursor").cloned().unwrap_or_default();
-    match state.qishui.search(&kw, &cursor).await {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": e.to_string(), "songs": [] })),
-        )
-            .into_response(),
+    state.qr_tokens.lock().await.remove("qishui");
+    if state.qishui.clear_cookie().is_err() {
+        return Json(json!({"ok":false,"error":"STORAGE_UNAVAILABLE"}));
     }
+    let mut status = state.qishui.status_snapshot();
+    status["ok"] = json!(true);
+    Json(status)
 }
 
 async fn proxy_cover(
@@ -1003,15 +894,13 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
     let static_service = ServeDir::new(&state.public_dir).append_index_html_on_directories(true);
     let favicon_service = ServeFile::new(&state.icon_path);
 
-    Router::new()
+    catalog::routes()
         .route("/api/spotify", any(spotify_removed))
         .route("/api/spotify/{*rest}", any(spotify_removed))
         .route("/api/app/version", get(app_version))
         .route("/api/update/latest", get(update_latest))
         .route("/api/platform/capabilities", get(platform_capabilities))
         .route("/api/discover/home", get(discover_home))
-        .route("/api/weather/ip-location", get(weather_ip_location))
-        .route("/api/weather/radio", get(weather_radio))
         .route("/api/update/download", any(update_external_only))
         .route("/api/update/download/status", any(update_external_only))
         .route("/api/update/patch", any(update_external_only))
@@ -1041,7 +930,6 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/qishui/status", get(qishui_status))
         .route("/api/qishui/login/status", get(qishui_status))
         .route("/api/qishui/logout", post(qishui_logout).get(qishui_logout))
-        .route("/api/qishui/search", get(qishui_search))
         .route("/api/cover", get(proxy_cover))
         .route("/api/audio", get(proxy_audio))
         .route("/api/proxy/audio", get(proxy_audio))
@@ -1065,6 +953,7 @@ pub async fn serve_tcp(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tower::ServiceExt;
 
     #[tokio::test]
@@ -1133,6 +1022,20 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::LOCKED);
 
+        for (path, expected) in [
+            ("/api/qishui/login/qrcode", StatusCode::LOCKED),
+            ("/api/playlist/tracks", StatusCode::BAD_REQUEST),
+            ("/api/qq/lyric", StatusCode::BAD_REQUEST),
+            ("/api/listen/total", StatusCode::UNAUTHORIZED),
+            ("/api/podcast/my", StatusCode::OK),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

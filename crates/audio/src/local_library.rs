@@ -151,7 +151,7 @@ impl LocalMusicLibrary {
 
             let track = LocalLibraryTrack {
                 id: format!("local:{file_id}"),
-                local_url: format!("mineradio-local://audio/{file_id}"),
+                local_url: format!("/api/local/audio/{file_id}"),
                 local_file_id: file_id.clone(),
                 provider: "local".into(),
                 source: "local".into(),

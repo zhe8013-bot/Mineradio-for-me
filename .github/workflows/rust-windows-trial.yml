@@ -1,72 +1,20 @@
 name: Build Rust Windows Trial
-
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build-windows-x64:
-    name: Windows x64 Portable Trial (Tauri v2 + Rust)
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Cache Cargo registry and build artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run Rust workspace unit tests on Windows
-        run: cargo test --workspace
-
-      - name: Build Mineradio Rust desktop & standalone server (Release)
-        run: |
-          cargo build --release -p mineradio-desktop --features tauri-desktop
-          cargo build --release -p mineradio-server
-
-      - name: Assemble portable Windows trial folder
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $stage = "Mineradio-Rust-Trial"
-          New-Item -ItemType Directory -Force -Path "$stage/build" | Out-Null
-          Copy-Item "target/release/mineradio-desktop.exe" "$stage/Mineradio.exe"
-          Copy-Item "target/release/mineradio-server.exe" "$stage/mineradio-server.exe"
-          Copy-Item -Recurse "public" "$stage/public"
-          Copy-Item "build/icon.ico" "$stage/build/icon.ico"
-
-          $deskMb = [math]::Round((Get-Item "$stage/Mineradio.exe").Length / 1MB, 2)
-          $srvMb  = [math]::Round((Get-Item "$stage/mineradio-server.exe").Length / 1MB, 2)
-
-          @"
-          Mineradio Rust + Tauri v2 (WebView2) 桌面端架构试用版
-          =====================================================
-          1. 使用方法（绿色免安装，不影响已安装的 2.2.4 正式版）：
-             将整个文件夹解压到任意目录（保持 Mineradio.exe 与 public/ 在同一文件夹下），
-             双击 Mineradio.exe 即可直接启动透明无边框桌面窗口。
-
-          2. 资源占用对比建议：
-             打开任务管理器（Ctrl + Shift + Esc），对比旧版 Electron Mineradio 与本试用版：
-             - 进程结构：本版仅 1 个原生 Mineradio.exe（约 $deskMb MB）+ 系统共享 WebView2，0 个 PowerShell/Node 进程。
-             - 独立纯后端测试：也可双击或命令行运行 mineradio-server.exe（约 $srvMb MB），浏览器访问 http://127.0.0.1:3000。
-
-          3. 数据隔离说明：
-             如希望使用全新空白数据目录测试首次启动开场动画，可在 PowerShell 中运行：
-               `$env:MINERADIO_USER_DATA_DIR = "`$PWD\trial-data"; .\Mineradio.exe
-          "@ | Set-Content -Encoding UTF8 "$stage/README-试用说明.txt"
-
-          "### Windows x64 Build Summary" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "- **Mineradio.exe (Desktop + Embedded Rust Server + Win32 Native)**: **$deskMb MB**" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "- **mineradio-server.exe (Standalone HTTP Server)**: **$srvMb MB**" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-
-      - name: Upload Windows x64 Portable Trial Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: cargo build --locked --release -p mineradio-desktop -p mineradio-win-native --features tauri-desktop
+      - run: rustc --edition 2024 scripts/stage-rust-trial.rs -o stage.exe
+      - run: .\stage.exe Mineradio-Rust-Trial target/release
+      - uses: actions/upload-artifact@v4
         with:
           name: Mineradio-Rust-Trial-win-x64
           path: Mineradio-Rust-Trial/

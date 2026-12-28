@@ -66,6 +66,94 @@ pub fn analyze_scene_mute_properties(project_json: &Value) -> Vec<String> {
     keys
 }
 
+use std::collections::{HashMap, HashSet};
+use std::time::SystemTime;
+
+#[derive(PartialEq, Eq)]
+struct Stamp(SystemTime, SystemTime, u64);
+fn stamp(dir: &Path) -> Option<Stamp> {
+    let file = dir.join("project.json").metadata().ok()?;
+    Some(Stamp(
+        dir.metadata().ok()?.modified().ok()?,
+        file.modified().ok()?,
+        file.len(),
+    ))
+}
+
+// Cache only project metadata in memory. Actual reads still go through the
+// canonical-path and package checks. An explicit refresh rechecks every file.
+#[derive(Default)]
+pub struct ProjectIndex {
+    entries: HashMap<PathBuf, (Stamp, WallpaperProjectEntry)>,
+    pub reused: usize,
+}
+impl ProjectIndex {
+    pub fn scan(&mut self, roots: &[PathBuf]) -> Vec<WallpaperProjectEntry> {
+        let mut dirs = HashSet::new();
+        let mut containers = HashSet::new();
+        for root in roots {
+            let Ok(root) = root.canonicalize() else {
+                continue;
+            };
+            if !containers.insert(root.clone()) {
+                continue;
+            }
+            if root.join("project.json").is_file() {
+                dirs.insert(root);
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+                    dirs.insert(entry.path());
+                }
+            }
+        }
+        let dirs: Vec<_> = dirs.into_iter().collect();
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4)
+            .min(dirs.len().div_ceil(32).max(1));
+        let old = &self.entries;
+        let rows = std::thread::scope(|scope| {
+            let jobs: Vec<_> = dirs
+                .chunks(dirs.len().div_ceil(workers).max(1))
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .filter_map(|dir| {
+                                let version = stamp(dir)?;
+                                let cached = old.get(dir).filter(|(v, _)| *v == version);
+                                let item = match cached {
+                                    Some((_, item)) => item.clone(),
+                                    None => WallpaperEngineLibrary::inspect_project_dir(dir)?,
+                                };
+                                Some((dir.clone(), version, item, cached.is_some()))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .flat_map(|job| job.join().expect("project scan"))
+                .collect::<Vec<_>>()
+        });
+        self.entries.clear();
+        self.reused = 0;
+        let mut results = Vec::with_capacity(rows.len());
+        for (dir, version, item, cached) in rows {
+            self.reused += usize::from(cached);
+            self.entries.insert(dir, (version, item.clone()));
+            results.push(item);
+        }
+        results.sort_unstable_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+        results
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct WallpaperEngineLibrary {
     roots: Vec<PathBuf>,
@@ -77,45 +165,78 @@ impl WallpaperEngineLibrary {
     }
 
     pub fn scan(&self) -> Vec<WallpaperProjectEntry> {
-        let mut results = Vec::new();
-        for root in &self.roots {
-            let Ok(entries) = fs::read_dir(root) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let dir = entry.path();
-                if !dir.is_dir() {
-                    continue;
-                }
-                if let Some(proj) = Self::inspect_project_dir(&dir) {
-                    results.push(proj);
-                }
-            }
-        }
-        results.sort_by(|a, b| a.title.cmp(&b.title));
-        results
+        ProjectIndex::default().scan(&self.roots)
     }
 
     pub fn inspect_project_dir(dir: &Path) -> Option<WallpaperProjectEntry> {
         let canonical_dir = fs::canonicalize(dir).ok()?;
         let project_file = canonical_dir.join("project.json");
+        if project_file.canonicalize().ok()? != project_file
+            || project_file.metadata().ok()?.len() > 4 * 1048576
+        {
+            return None;
+        }
         let raw = fs::read_to_string(&project_file).ok()?;
-        let parsed: Value = serde_json::from_str(&raw).ok()?;
-        let project_type = parsed
+        let parsed: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+        let mut project_type = parsed
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        if !matches!(project_type.as_str(), "video" | "scene") {
-            return None;
-        }
+
         let rel_file = parsed.get("file").and_then(Value::as_str).unwrap_or("");
-        let media_candidate = canonical_dir.join(rel_file);
-        let media_canon = fs::canonicalize(&media_candidate).ok()?;
-        if !media_canon.starts_with(&canonical_dir) {
-            return None;
+        let rel_file = if project_type == "scene"
+            && !rel_file.to_lowercase().ends_with(".pkg")
+            && canonical_dir.join("scene.pkg").is_file()
+        {
+            "scene.pkg"
+        } else {
+            rel_file
+        };
+        if project_type.is_empty() {
+            let suffix = Path::new(rel_file)
+                .extension()?
+                .to_str()?
+                .to_ascii_lowercase();
+            project_type = match suffix.as_str() {
+                "png" | "jpg" | "jpeg" | "gif" | "webp" => "image",
+                "mov" | "mp4" | "m4v" | "ogg" | "webm" => "video",
+                _ => return None,
+            }
+            .into();
         }
+        let resolve = |file: &str| -> Option<PathBuf> {
+            let path = Path::new(file);
+            if !path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                return None;
+            }
+            let real = canonical_dir.join(path).canonicalize().ok()?;
+            (real.starts_with(&canonical_dir) && real.is_file()).then_some(real)
+        };
+        let preview_file = parsed["preview"]
+            .as_str()
+            .into_iter()
+            .chain([
+                "preview.jpg",
+                "preview.jpeg",
+                "preview.png",
+                "preview.webp",
+                "preview.gif",
+            ])
+            .find_map(resolve)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let media_canon = if matches!(project_type.as_str(), "scene" | "video" | "image") {
+            resolve(rel_file)?
+        } else if !preview_file.is_empty() {
+            PathBuf::new()
+        } else {
+            return None;
+        };
         let engine_playable = if project_type == "scene" {
             media_canon
                 .extension()
@@ -124,17 +245,9 @@ impl WallpaperEngineLibrary {
                 .unwrap_or(false)
                 && validate_scene_package(&media_canon)
         } else {
-            true
+            false
         };
-        let preview_file = parsed
-            .get("preview")
-            .and_then(Value::as_str)
-            .and_then(|p| fs::canonicalize(canonical_dir.join(p)).ok())
-            .filter(|p| p.starts_with(&canonical_dir))
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-
-        let id = hex::encode(Sha256::digest(canonical_dir.to_string_lossy().as_bytes()))[..16]
+        let id = hex::encode(Sha256::digest(canonical_dir.to_string_lossy().as_bytes()))[..24]
             .to_string();
         let title = parsed
             .get("title")
@@ -181,4 +294,115 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// Apply only explicitly audio-related settings. Do not edit the original project.
+pub fn silent_properties(project: &Value) -> Value {
+    let mut settings = serde_json::json!({"volume":0});
+    for key in analyze_scene_mute_properties(project).into_iter().take(32) {
+        let name = key.to_ascii_lowercase();
+        if key.is_empty()
+            || key.len() > 64
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            || matches!(
+                name.as_str(),
+                "volume" | "__proto__" | "prototype" | "constructor"
+            )
+        {
+            continue;
+        }
+        let p = &project["general"]["properties"][&key];
+        let label = format!("{} {}", name, p["text"].as_str().unwrap_or("")).to_lowercase();
+        if label.contains("mute") || label.contains("静音") {
+            settings[&key] = true.into();
+        } else if label.contains("volume") || label.contains("音量") {
+            settings[&key] = 0.into();
+        } else if (p["type"] == "bool" || p["value"].is_boolean())
+            && !label.contains("react")
+            && !label.contains("spectrum")
+        {
+            settings[&key] = false.into();
+        }
+    }
+    settings
+}
+#[test]
+fn scene_settings_are_scoped() {
+    let p = serde_json::json!({"general":{"properties":{"sound_mute":{},"audio_reactive":{"type":"bool"},"musicVolume":{},"color":{},"bad audio key":{"type":"bool"}}}});
+    assert_eq!(
+        silent_properties(&p),
+        serde_json::json!({"volume":0,"sound_mute":true,"musicVolume":0})
+    );
+}
+
+#[test]
+fn discovers_images_preview_only_and_nested_steam_projects() {
+    let base = std::env::temp_dir().join(format!("mr-we-image-{}", std::process::id()));
+    let dir = base.join("steamapps/workshop/content/431960/123456");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("preview.gif"), b"GIF89a").unwrap();
+    fs::write(
+        dir.join("project.json"),
+        "\u{feff}{\"file\":\"preview.gif\"}",
+    )
+    .unwrap();
+    let library = WallpaperEngineLibrary::new(
+        crate::steam::discover_in(&[], vec![base.join("steamapps")]).containers,
+    );
+    let result = library.scan();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].project_type, "image");
+    assert!(result[0].preview_file.ends_with("preview.gif"));
+    fs::write(
+        dir.join("project.json"),
+        r#"{"type":"web","file":"index.html"}"#,
+    )
+    .unwrap();
+    let entry = library.scan().pop().unwrap();
+    assert!(entry.media_file.is_empty() && !entry.engine_playable);
+    fs::write(
+        dir.join("project.json"),
+        r#"{"type":"image","file":"../outside.png"}"#,
+    )
+    .unwrap();
+    assert!(library.scan().is_empty());
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn index_reuses_unchanged_manifests_and_deduplicates_nested_imports() {
+    let base = std::env::temp_dir().join(format!("mr-index-{}", std::process::id()));
+    let mut cache = ProjectIndex::default();
+    for i in 0..500 {
+        let dir = base.join(i.to_string());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("project.json"),
+            r#"{"file":"clip.mp4","type":"video","title":"fixture"}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("clip.mp4"), b"fixture").unwrap();
+    }
+    let roots = [base.clone(), base.clone(), base.join("42")];
+    let now = std::time::Instant::now();
+    assert_eq!(cache.scan(&roots).len(), 500);
+    let cold = now.elapsed();
+    assert_eq!(cache.reused, 0);
+    let now = std::time::Instant::now();
+    assert_eq!(cache.scan(&roots).len(), 500);
+    eprintln!("500 projects: cold {cold:?}, warm {:?}", now.elapsed());
+    assert_eq!(cache.reused, 500);
+    fs::write(
+        base.join("42/project.json"),
+        r#"{"file":"clip.mp4","type":"video","title":"updated project"}"#,
+    )
+    .unwrap();
+    fs::remove_file(base.join("13/project.json")).unwrap();
+    let next = cache.scan(&roots);
+    assert_eq!(next.len(), 499);
+    assert_eq!(cache.reused, 498);
+    assert!(next.iter().any(|p| p.title == "updated project"));
+    fs::remove_dir_all(base).unwrap();
 }

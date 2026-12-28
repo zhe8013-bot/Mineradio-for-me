@@ -15,7 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3000);
-    let version = std::env::var("MINERADIO_VERSION").unwrap_or_else(|_| "3.0.0-alpha.1".into());
+    let version = std::env::var("MINERADIO_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
     let app_root = std::env::var("MINERADIO_APP_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));

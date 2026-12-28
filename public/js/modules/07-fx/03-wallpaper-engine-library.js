@@ -59,6 +59,8 @@ function cancelWallpaperEnginePointerActivity() {
 }
 
 function wallpaperEnginePointerActivityReady() {
+  if (wallpaperEngineCaptureMode === 'dwm-thumbnail' && window.desktopWindow && window.desktopWindow.__tauriBridge)
+    return !!(wallpaperEngineNativeSessionId && wallpaperEngineDesktopHostIsVisible());
   // A native WE source is briefly aligned over the Electron host while the
   // capture stream is prepared. Chromium can keep Page Visibility hidden
   // after that source is parked even though the real Mineradio window is
@@ -297,6 +299,7 @@ function wallpaperEngineProjectById(id) {
 function wallpaperEngineMediaUrl(item, kind) {
   item = item || {};
   kind = kind === 'media' ? 'media' : 'preview';
+  if (window.desktopWindow && window.desktopWindow.__tauriBridge) return '/api/local/wallpaper/' + kind + '/' + encodeURIComponent(item.id);
   return 'mineradio-wallpaper://' + kind + '/' + encodeURIComponent(item.id || '') + '?v=' + encodeURIComponent(String(item.updatedAt || 0)) + '&token=' + encodeURIComponent(wallpaperEngineMediaToken);
 }
 
@@ -659,6 +662,7 @@ function stopWallpaperEngineNativeSession(sessionId) {
 }
 
 async function openWallpaperEngineCaptureStream(sessionId, fps, sourceId, options) {
+  if (window.desktopWindow && window.desktopWindow.__tauriBridge) throw new Error('WALLPAPER_CAPTURE_UNSUPPORTED');
   if (!navigator.mediaDevices || !/^[a-f0-9]{24}$/i.test(String(sessionId || ''))) {
     throw new Error('WALLPAPER_CAPTURE_UNSUPPORTED');
   }
@@ -1179,6 +1183,7 @@ function waitForWallpaperEngineGlassSamplerPixelChange(video, stream, baseline, 
 }
 
 function scheduleWallpaperEngineGlassSamplerCapture(sessionId, layerToken, attempt) {
+  if (window.desktopWindow && window.desktopWindow.__tauriBridge) return false;
   if (wallpaperEngineGlassCaptureRetryTimer) clearTimeout(wallpaperEngineGlassCaptureRetryTimer);
   wallpaperEngineGlassCaptureRetryTimer = 0;
   attempt = Math.max(0, Number(attempt) || 0);
@@ -1197,7 +1202,7 @@ async function ensureWallpaperEngineGlassSamplerCapture(sessionId, layerToken, a
   attempt = Math.max(0, Number(attempt) || 0);
   var api = wallpaperEngineDesktopApi();
   var video = document.getElementById('wallpaper-engine-glass-sampler-video');
-  if (!api || typeof api.prepareWallpaperEngineGlassCapture !== 'function' || !video
+  if (!api || api.__tauriBridge || typeof api.prepareWallpaperEngineGlassCapture !== 'function' || !video
     || !/^[a-f0-9]{24}$/i.test(sessionId)
     || layerToken !== wallpaperEngineLayerToken
     || sessionId !== String(wallpaperEngineNativeSessionId || '')
@@ -1225,6 +1230,7 @@ async function ensureWallpaperEngineGlassSamplerCapture(sessionId, layerToken, a
       stopWallpaperEnginePreparedGlassCaptureStreams(sessionId);
       return false;
     }
+    if (prepared && prepared.cancelled) return false;
     if (!prepared || prepared.ok !== true || prepared.capturePrepared !== true) {
       throw new Error(prepared && prepared.error || 'WALLPAPER_GLASS_CAPTURE_PREPARE_FAILED');
     }
@@ -1261,7 +1267,7 @@ async function ensureWallpaperEngineGlassSamplerCapture(sessionId, layerToken, a
     // surface. Confirm its pixels changed after DWM activation before exposing
     // the clipped sampler beneath the saved SVG glass. This remains reliable
     // even when Chromium marks the transparent host as document.hidden.
-    var livePixels = await waitForWallpaperEngineGlassSamplerPixelChange(video, stream, primingPixels, 3600);
+    var livePixels = activated.alreadyActive ? {meanAbsoluteRgb: 0} : await waitForWallpaperEngineGlassSamplerPixelChange(video, stream, primingPixels, 3600);
     if (!livePixels || !wallpaperEngineGlassSamplerIsCurrent(sessionId, layerToken, captureToken)) {
       throw new Error('WALLPAPER_GLASS_CAPTURE_LIVE_PIXELS_TIMEOUT');
     }
@@ -1308,14 +1314,29 @@ async function ensureWallpaperEngineGlassSamplerCapture(sessionId, layerToken, a
 }
 
 async function startWallpaperEngineNativeBackground(item, token) {
-  if (wallpaperEngineLibrarySnapshot && wallpaperEngineLibrarySnapshot.runtime && wallpaperEngineLibrarySnapshot.runtime.embeddedScenes && typeof startWallpaperScene === 'function') {
+  var runtime = wallpaperEngineLibrarySnapshot && wallpaperEngineLibrarySnapshot.runtime;
+  var nativeFirst = runtime && runtime.nativeVerified === true;
+  if (nativeFirst) {
+    try {
+      return await startWallpaperEngineExternalBackground(item, token);
+    } catch (error) {
+      if (!wallpaperEngineNativeStartIsCurrent(item, token) || !runtime.embeddedScenes) throw error;
+      console.warn('[Wallpaper Engine] 使用内置场景渲染', error.message);
+    }
+  }
+  if (runtime && runtime.embeddedScenes && typeof startWallpaperScene === 'function') {
+    if (wallpaperEngineNativeSessionId) await stopWallpaperEngineNativeSession(wallpaperEngineNativeSessionId);
+    if (token !== wallpaperEngineLayerToken || !wallpaperEngineSelection.active) return;
     try { await startWallpaperScene(item, token); return; }
     catch (error) {
       if (token !== wallpaperEngineLayerToken || !wallpaperEngineSelection.active) throw error;
       stopWallpaperScene();
+      // Never repeat a failed launch or start an unverified program.
+      if (typeof runtime.nativeVerified === 'boolean') throw error;
       console.warn('[Embedded Scene fallback]', error.message);
     }
   }
+  if (nativeFirst || (runtime && runtime.nativeVerified === false)) throw new Error('WALLPAPER_ENGINE_RUNTIME_UNAVAILABLE');
   return startWallpaperEngineExternalBackground(item, token);
 }
 
@@ -1323,6 +1344,10 @@ async function startWallpaperEngineExternalBackground(item, token) {
   var api = wallpaperEngineDesktopApi();
   if (!api || typeof api.startWallpaperEngineScene !== 'function') throw new Error('WALLPAPER_ENGINE_RUNTIME_UNAVAILABLE');
   if (!wallpaperEngineNativeStartIsCurrent(item, token)) throw new Error('WALLPAPER_ENGINE_START_SUPERSEDED');
+  var runtime = wallpaperEngineLibrarySnapshot && wallpaperEngineLibrarySnapshot.runtime;
+  if (runtime && runtime.nativeVerified === false) {
+    throw new Error(runtime.available ? 'WALLPAPER_ENGINE_SIGNATURE_INVALID' : 'WALLPAPER_ENGINE_NOT_INSTALLED');
+  }
   var result = await api.startWallpaperEngineScene({
     id: item.id,
     width: Math.max(640, Math.min(3840, Math.round(window.innerWidth || 1920))),
@@ -1360,6 +1385,10 @@ async function startWallpaperEngineExternalBackground(item, token) {
       || dwmAcknowledgement.ok !== true
       || dwmAcknowledgement.accepted !== true
       || dwmAcknowledgement.captureReady !== true) {
+      if (api.__tauriBridge) {
+        await stopWallpaperEngineNativeSession(sessionId);
+        throw new Error('WALLPAPER_ENGINE_DWM_SURFACE_FAILED');
+      }
       wallpaperEngineRuntimeError = String(dwmAcknowledgement && dwmAcknowledgement.error
         || 'WALLPAPER_ENGINE_DWM_SURFACE_FAILED');
       wallpaperEngineLayerFailed(item, 'engine', token);
@@ -1370,6 +1399,10 @@ async function startWallpaperEngineExternalBackground(item, token) {
     return;
   }
   stopWallpaperEngineGlassCaptureStream(false);
+  if (api.__tauriBridge) {
+    await stopWallpaperEngineNativeSession(sessionId);
+    throw new Error('WALLPAPER_ENGINE_DWM_SURFACE_FAILED');
+  }
   var stream = takeWallpaperEnginePreparedCaptureStream(sessionId);
   if (!stream) {
     await reportWallpaperEngineCaptureResult(sessionId, false);
@@ -1560,7 +1593,7 @@ function wallpaperEngineLayerReady(kind, token) {
   if (kind === 'dwm' && typeof animateWallpaperEngineControlGlassSurface === 'function') {
     animateWallpaperEngineControlGlassSurface(560);
   }
-  if (kind === 'dwm') {
+  if (kind === 'dwm' && !(window.desktopWindow && window.desktopWindow.__tauriBridge)) {
     scheduleWallpaperEngineGlassSamplerCapture(String(wallpaperEngineNativeSessionId || ''), token, 0);
   }
   suspendOriginalBackgroundForWallpaperEngine();
@@ -1675,12 +1708,15 @@ function applyWallpaperEngineBackground(item, quiet) {
     }
   }
 
+  var nativeFade = typeof window !== 'undefined' && window.desktopWindow && window.desktopWindow.__tauriBridge;
+  if (nativeFade && layer.style) layer.style.setProperty('--we-fade', '140ms');
   if (preserveOutgoingFrame) {
-    clearWallpaperEngineLayerMedia(WALLPAPER_ENGINE_SWITCH_FADE_MS);
+    var fadeMs = nativeFade ? 140 : WALLPAPER_ENGINE_SWITCH_FADE_MS;
+    clearWallpaperEngineLayerMedia(fadeMs);
     wallpaperEngineSwitchTimer = setTimeout(function () {
       wallpaperEngineSwitchTimer = 0;
       beginWallpaperEngineMediaLoad();
-    }, WALLPAPER_ENGINE_SWITCH_FADE_MS + 20);
+    }, fadeMs + 20);
   } else {
     beginWallpaperEngineMediaLoad();
   }
@@ -2105,6 +2141,11 @@ function scheduleWallpaperEngineLibraryRender() {
 }
 
 function updateWallpaperEngineLibraryStatus(snapshot, error) {
+  var choose = document.getElementById('wallpaper-engine-choose-runtime');
+  if (choose) {
+    choose.hidden = !(window.desktopWindow && window.desktopWindow.chooseWallpaperEngineRuntime);
+    choose.disabled = wallpaperEngineLibraryBusy;
+  }
   var status = document.getElementById('wallpaper-engine-library-status');
   if (!status) return;
   status.classList.toggle('loading', wallpaperEngineLibraryBusy);
@@ -2114,8 +2155,17 @@ function updateWallpaperEngineLibraryStatus(snapshot, error) {
     status.textContent = '识别失败：' + error;
   } else if (snapshot) {
     var runtimeText = snapshot.runtime && snapshot.runtime.available === false ? ' · 未找到可用的 Wallpaper Engine 本体' : '';
+    if (snapshot.runtime && Number.isInteger(snapshot.runtime.libraryCount)) {
+      runtimeText = ' · Steam 库 ' + snapshot.runtime.libraryCount + ' 个 · ' +
+        (snapshot.runtime.available ? '已找到 Wallpaper Engine 主程序' : '未找到主程序，可点“选择引擎”');
+      if (snapshot.runtime.nativeVerified === true) runtimeText += ' · 官方签名已验证';
+      else if (snapshot.runtime.nativeVerified === false) runtimeText += snapshot.runtime.available
+        ? ' · 签名未通过，使用内置渲染，可点“选择引擎”重新指定' : ' · 使用内置渲染';
+      if (snapshot.reusedCount) runtimeText += ' · 复用 ' + snapshot.reusedCount + ' 项';
+      if (!snapshot.count) runtimeText += ' · 可导入 steamapps/workshop/content/431960 或单个项目';
+    }
     status.textContent = '已识别 ' + (snapshot.count || 0) + ' 个项目 · ' + (snapshot.dynamicCount || 0) + ' 个媒体动态 · ' +
-      (snapshot.enginePlayableCount || 0) + ' 个 Scene 原生运行 · ' + (snapshot.previewOnlyCount || 0) + ' 个安全预览 · 用时 ' + (snapshot.elapsedMs || 0) + 'ms' + runtimeText;
+      (snapshot.enginePlayableCount || 0) + ' 个 Scene · ' + (snapshot.previewOnlyCount || 0) + ' 个安全预览 · 用时 ' + (snapshot.elapsedMs || 0) + 'ms' + runtimeText;
   } else {
     status.textContent = '等待识别本机 Wallpaper Engine 库';
   }
@@ -2169,7 +2219,7 @@ async function loadWallpaperEngineLibrary(force, showNotice) {
       if (showNotice) showToast(snapshot.count ? ('已识别 ' + snapshot.count + ' 个 Wallpaper Engine 项目') : '没有识别到 Wallpaper Engine 项目');
       return wallpaperEngineProjects;
     } catch (e) {
-      failure = e.message || '扫描失败';
+      failure = e.message || String(e || '扫描失败');
       wallpaperEngineProjects = [];
       wallpaperEngineLibrarySnapshot = null;
       wallpaperEngineMediaToken = '';
@@ -2209,6 +2259,25 @@ function closeWallpaperEngineLibrary() {
 
 async function refreshWallpaperEngineLibrary() {
   await loadWallpaperEngineLibrary(true, true);
+}
+
+async function chooseWallpaperEngineRuntime() {
+  var api = wallpaperEngineDesktopApi();
+  if (wallpaperEngineLibraryBusy || !api || !api.chooseWallpaperEngineRuntime) return;
+  wallpaperEngineLibraryBusy = true;
+  updateWallpaperEngineLibraryStatus(null, '');
+  try {
+    var snapshot = await api.chooseWallpaperEngineRuntime();
+    if (snapshot && snapshot.canceled) return;
+    if (!snapshot || !snapshot.ok) throw new Error('引擎不可用');
+    consumeWallpaperEngineSnapshot(snapshot);
+    showToast('已记住 Wallpaper Engine 主程序');
+  } catch (error) {
+    showToast(error.message || '选择引擎失败');
+  } finally {
+    wallpaperEngineLibraryBusy = false;
+    updateWallpaperEngineLibraryStatus(wallpaperEngineLibrarySnapshot, '');
+  }
 }
 
 async function chooseWallpaperEngineDirectory() {
@@ -2254,7 +2323,7 @@ async function chooseWallpaperEngineProjectFile() {
     if (snapshot && snapshot.canceled) return;
     if (!snapshot || snapshot.ok === false) throw new Error(snapshot && snapshot.error || '导入失败');
     consumeWallpaperEngineSnapshot(snapshot);
-    showToast('Wallpaper Engine 项目已加入索引；Scene 将由本机官方引擎实时运行');
+    showToast(window.desktopWindow.__tauriBridge ? '已加入索引，点击项目即可使用' : 'Wallpaper Engine 项目已加入索引；Scene 将由本机官方引擎实时运行');
   } catch (e) {
     failure = e.message || '项目文件导入失败';
     showToast(failure);

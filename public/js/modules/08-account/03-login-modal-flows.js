@@ -1,4 +1,8 @@
 var loginRefreshRequestSeq = 0;
+var neteasePollingSeq = null;
+function isRustLogin() {
+  return typeof window !== 'undefined' && !!(window.desktopWindow && window.desktopWindow.__tauriBridge);
+}
 var loginWorkflowDrag = null;
 var LOGIN_WORKFLOW_CONNECTION_STORE_KEY = 'mineradio-login-workflow-connections-v1';
 var LOGIN_WORKFLOW_PROVIDERS = ['netease', 'qq', 'kugou', 'qishui'];
@@ -31,6 +35,7 @@ function loginProviderOfficialModeText(provider) {
   if (provider === 'spotify') return { title: 'OAuth', sub: '弹出 Spotify 授权窗口' };
   if (provider === 'qishui') return { title: '扫码', sub: '使用汽水音乐 App 扫码' };
   if (provider === 'kugou') return { title: '官网', sub: '弹出酷狗官方窗口' };
+  if (isRustLogin() && provider === 'netease') return { title: '扫码', sub: '点击平台显示二维码' };
   return { title: '扫码', sub: '连接后弹出官方窗口' };
 }
 function setManualCookieOpenForProvider(provider, open) {
@@ -197,6 +202,10 @@ function selectLoginProviderNode(provider) {
     return;
   }
   provider = normalizeLoginProviderKey(provider);
+  if (isRustLogin() && !hasLoginWorkflowConnection(provider)) {
+    setManualCookieOpenForProvider(provider, false);
+    return connectLoginProviderToMr(provider);
+  }
   setLoginProvider(provider, true);
   setLoginAuthDrawerOpen(hasLoginWorkflowConnection(provider) || loginWorkflowPendingProvider === provider);
   updateLoginProviderUi();
@@ -479,7 +488,7 @@ function updateLoginNodeGraphUi() {
       ? ((meta && meta.label || loginProvider) + ' 已接入 / 共 ' + connectedCount + ' 个接口')
       : (loginWorkflowPendingProvider === loginProvider
         ? ((meta && meta.label || loginProvider) + ' 待登录确认')
-        : (connectedCount ? ('已接入 ' + connectedCount + ' 个接口，拖入当前接口可继续添加') : '把左侧接口拖入这里'));
+        : (connectedCount ? ('已接入 ' + connectedCount + ' 个接口，拖入当前接口可继续添加') : (isRustLogin() ? '点击左侧平台，或将接口拖入这里' : '把左侧接口拖入这里')));
   }
   scheduleLoginWorkflowEdges('node-ui');
 }
@@ -525,6 +534,7 @@ function connectLoginMode(mode) {
   }
   setManualCookieOpenForProvider(loginProvider, false);
   updateLoginProviderUi();
+  if (isRustLogin()) return openProviderWebLogin();
   setTimeout(openProviderWebLogin, 120);
 }
 
@@ -539,6 +549,8 @@ function offerLoginCookieExport(provider, info) {
   if (!hasPlatformLogin(provider) && !(info && info.loggedIn)) return;
   markLoginWorkflowConnected(provider);
   updateLoginNodeGraphUi();
+  if (window.desktopWindow && window.desktopWindow.__tauriBridge &&
+      typeof window.desktopWindow.exportLoginCookie !== 'function') return;
   pendingCookieExportProvider = provider;
   var label = providerCookieExportLabel(provider);
   var prompt = document.getElementById('cookie-export-prompt');
@@ -592,7 +604,13 @@ function resumeLoginModalAfterGate() {
   updateLoginProviderUi();
   scheduleLoginWorkflowEdges('open');
 }
+function cancelPassportSession() {
+  if (typeof window !== 'undefined' && window.desktopWindow && window.desktopWindow.cancelPassport) {
+    return window.desktopWindow.cancelPassport().catch(function () {});
+  }
+}
 function closeLoginModal() {
+  if (loginProvider === 'qishui') cancelPassportSession();
   stopQrPoll();
   setLoginAuthDrawerOpen(false);
   closeGsapModal(document.getElementById('login-modal'));
@@ -601,6 +619,8 @@ function setLoginProvider(provider, silent) {
   var previousProvider = loginProvider;
   loginProvider = normalizeLoginProviderKey(provider);
   if (loginProvider !== previousProvider) {
+    stopQrPoll();
+    if (previousProvider === 'qishui') cancelPassportSession();
     qishuiQrMode = 'qishui';
     qishuiQrSources = { qishui: '', douyin: '' };
   }
@@ -945,7 +965,12 @@ function updateLoginProviderUi() {
   var kugouBtn = document.getElementById('login-provider-kugou');
   var qishuiBtn = document.getElementById('login-provider-qishui');
   var qqCookieSaveBtn = document.getElementById('qq-cookie-save-btn');
-  var canOpenNeteaseWeb = !!(window.desktopWindow && typeof window.desktopWindow.openNeteaseMusicLogin === 'function');
+  var official = document.getElementById('netease-official-login');
+  if (official) {
+    official.style.display = isRustLogin() && isNetease ? '' : 'none';
+    official.disabled = !!neteaseWebLoginBusy;
+  }
+  var canOpenNeteaseWeb = !isRustLogin() && !!(window.desktopWindow && typeof window.desktopWindow.openNeteaseMusicLogin === 'function');
   var canUseQishuiQrLogin = true;
   var qishuiSearchReady = qishuiPublicSearchReady();
   var qishuiBusy = !!(qishuiTokenBusy || qishuiOAuthBusy);
@@ -1096,6 +1121,14 @@ async function refreshQr() {
   updateLoginProviderUi();
   var refreshProvider = loginProvider;
   var refreshSeq = ++loginRefreshRequestSeq;
+  var image = document.getElementById('qr-img');
+  if (image) image.onerror = function () {
+    if (!image.getAttribute('src') || !isLoginRefreshCurrent(refreshProvider, refreshSeq)) return;
+    stopQrPoll();
+    var status = document.getElementById('qr-status');
+    status.className = 'fail';
+    status.textContent = '二维码图片加载失败，请刷新或改用官方窗口';
+  };
   if (loginProvider === 'spotify') {
     qrKey = null;
     var spotifyStatus = document.getElementById('qr-status');
@@ -1115,11 +1148,12 @@ async function refreshQr() {
     qishuiQrSources = { qishui: '', douyin: '' };
     var qishuiStatus = document.getElementById('qr-status');
     var qishuiImg = document.getElementById('qr-img');
-    if (qishuiImg) qishuiImg.src = '';
+    if (qishuiImg) qishuiImg.removeAttribute('src');
+    var qrError = '';
     qishuiOAuthBusy = true;
     updateLoginProviderUi();
     try {
-      var qishuiQr = await apiJson('/api/qishui/login/qrcode?t=' + Date.now());
+      var qishuiQr = typeof window !== 'undefined' && window.desktopWindow && window.desktopWindow.passportQr ? await window.desktopWindow.passportQr() : await apiJson('/api/qishui/login/qrcode?t=' + Date.now());
       if (!isLoginRefreshCurrent(refreshProvider, refreshSeq)) return;
       if (!qishuiQr || !qishuiQr.token || !qishuiQr.qrcode) {
         throw new Error((qishuiQr && (qishuiQr.message || qishuiQr.error)) || '生成汽水音乐二维码失败');
@@ -1132,15 +1166,16 @@ async function refreshQr() {
       startQrPoll();
     } catch (e) {
       if (!isLoginRefreshCurrent(refreshProvider, refreshSeq)) return;
-      if (qishuiStatus) {
-        qishuiStatus.textContent = '出错: ' + (e && e.message ? e.message : e);
-        qishuiStatus.className = 'fail';
-      }
+      qrError = String(e && e.message || e || '生成汽水二维码失败');
     } finally {
-      qishuiOAuthBusy = false;
       if (isLoginRefreshCurrent(refreshProvider, refreshSeq)) {
+        qishuiOAuthBusy = false;
         updateLoginProviderUi();
         if (qrKey) applyQishuiQrMode();
+        else if (qishuiStatus && qrError) {
+          qishuiStatus.textContent = qrError + '，请刷新二维码';
+          qishuiStatus.className = 'fail';
+        }
       }
     }
     return;
@@ -1171,7 +1206,7 @@ async function refreshQr() {
     }
     return;
   }
-  if (window.desktopWindow && typeof window.desktopWindow.openNeteaseMusicLogin === 'function') {
+  if (!isRustLogin() && window.desktopWindow && typeof window.desktopWindow.openNeteaseMusicLogin === 'function') {
     qrKey = null;
     var neImg = document.getElementById('qr-img');
     var neStatus = document.getElementById('qr-status');
@@ -1195,7 +1230,8 @@ async function refreshQr() {
     startQrPoll();
   } catch (e) {
     if (!isLoginRefreshCurrent(refreshProvider, refreshSeq)) return;
-    document.getElementById('qr-status').textContent = '出错: ' + e.message;
+    qrKey = null;
+    document.getElementById('qr-status').textContent = '二维码生成失败，请刷新或打开官方页面';
     document.getElementById('qr-status').className = 'fail';
   }
 }
@@ -1212,6 +1248,11 @@ function startQrPoll() {
   qrPollTimer = setInterval(checkQr, 2000);
 }
 function stopQrPoll() {
+  loginRefreshRequestSeq += 1;
+  qrKey = null;
+  qishuiOAuthBusy = false;
+  var image = document.getElementById('qr-img');
+  if (image) { image.onerror = null; image.removeAttribute('src'); }
   if (qrPollTimer) {
     clearInterval(qrPollTimer);
     clearTimeout(qrPollTimer);
@@ -1231,7 +1272,7 @@ async function pollQishuiQr(generation) {
   var statusEl = document.getElementById('qr-status');
   var nextDelay = 4500;
   try {
-    var result = await apiJson('/api/qishui/login/check?token=' + encodeURIComponent(qrKey) + '&t=' + Date.now());
+    var result = typeof window !== 'undefined' && window.desktopWindow && window.desktopWindow.passportQr ? await window.desktopWindow.passportQr(qrKey) : await apiJson('/api/qishui/login/check?token=' + encodeURIComponent(qrKey) + '&t=' + Date.now());
     if (generation !== qishuiQrPollGeneration || loginProvider !== 'qishui') return;
     if (result && result.loggedIn) {
       stopQrPoll();
@@ -1294,7 +1335,7 @@ async function pollQishuiQr(generation) {
       statusEl.className = 'fail';
     }
   } finally {
-    qishuiQrPollBusy = false;
+    if (generation === qishuiQrPollGeneration) qishuiQrPollBusy = false;
     scheduleQishuiQrPoll(generation, nextDelay);
   }
 }
@@ -1308,6 +1349,7 @@ function openProviderWebLogin() {
   if (loginProvider === 'kugou') return openKugouWebLogin();
   if (loginProvider === 'qishui') return openQishuiWebLogin();
   if (loginProvider === 'spotify') return openSpotifyWebLogin();
+  if (isRustLogin()) return refreshQr();
   return openNeteaseWebLogin();
 }
 async function openSpotifyWebLogin() {
@@ -1374,16 +1416,17 @@ async function openNeteaseWebLogin() {
     return refreshQr();
   }
 
+  stopQrPoll();
   neteaseWebLoginBusy = true;
   updateLoginProviderUi();
   if (statusEl) { statusEl.textContent = '已打开网易云窗口，请在官方页面扫码登录…'; statusEl.className = 'preview'; }
   try {
     var result = await api.openNeteaseMusicLogin();
-    if (!result || !result.ok || !result.cookie) {
+    if (!result || !result.ok || (!result.nativeSession && !result.cookie)) {
       throw new Error((result && (result.message || result.error)) || '网易云登录未完成');
     }
     if (statusEl) { statusEl.textContent = '正在同步网易云会话…'; statusEl.className = 'preview'; }
-    var info = await apiJson('/api/login/cookie', {
+    var info = result.nativeSession ? await apiJson('/api/login/status') : await apiJson('/api/login/cookie', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cookie: result.cookie })
@@ -1429,11 +1472,11 @@ async function openQQWebLogin() {
     var result = await api.openQQMusicLogin({
       forceReauth: !!(qqLoginStatus && qqLoginStatus.authorizationIncomplete && qqLoginStatus.playbackKeyReady === false)
     });
-    if (!result || !result.ok || !result.cookie) {
+    if (!result || !result.ok || (!result.nativeSession && !result.cookie)) {
       throw new Error((result && (result.message || result.error)) || 'QQ 登录未完成');
     }
     if (statusEl) { statusEl.textContent = '正在同步 QQ 音乐会话…'; statusEl.className = 'preview'; }
-    var info = await apiJson('/api/qq/login/cookie', {
+    var info = result.nativeSession ? await apiJson('/api/qq/login/status') : await apiJson('/api/qq/login/cookie', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cookie: result.cookie })
@@ -1484,11 +1527,11 @@ async function openKugouWebLogin() {
   if (statusEl) { statusEl.textContent = '已打开酷狗音乐窗口，请完成官方登录…'; statusEl.className = 'preview'; }
   try {
     var result = await api.openKugouMusicLogin({ forceReauth: true });
-    if (!result || !result.ok || !result.cookie) {
+    if (!result || !result.ok || (!result.nativeSession && !result.cookie)) {
       throw new Error((result && (result.message || result.error)) || '酷狗登录未完成');
     }
     if (statusEl) { statusEl.textContent = '正在同步酷狗音乐会话…'; statusEl.className = 'preview'; }
-    var info = await apiJson('/api/kugou/login/cookie', {
+    var info = result.nativeSession ? await apiJson('/api/kugou/login/status') : await apiJson('/api/kugou/login/cookie', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cookie: result.cookie })
@@ -1614,10 +1657,19 @@ async function submitNeteaseCookieLogin() {
   }
 }
 async function checkQr() {
-  if (!qrKey) return;
+  var seq = loginRefreshRequestSeq;
+  if (!qrKey || loginProvider !== 'netease' || neteasePollingSeq === seq) return;
+  neteasePollingSeq = seq;
   try {
     var r = await apiJson('/api/login/qr/check?key=' + encodeURIComponent(qrKey));
+    if (!isLoginRefreshCurrent('netease', seq)) return;
     var $st = document.getElementById('qr-status');
+    if (!r || ![800,801,802,803].includes(r.code)) {
+      $st.textContent = '登录状态不可用，请刷新二维码或打开官方页面';
+      $st.className = 'fail';
+      stopQrPoll();
+      return;
+    }
     if (r.code === 800) { $st.textContent = '二维码已过期, 请刷新'; $st.className = 'fail'; stopQrPoll(); }
     else if (r.code === 801) { $st.textContent = '请在 App 中扫码'; $st.className = ''; }
     else if (r.code === 802) { $st.textContent = '已扫码, 请在手机确认…'; $st.className = 'scan'; }
@@ -1625,10 +1677,14 @@ async function checkQr() {
       $st.textContent = r.pendingProfile ? '登录成功，正在同步账号资料…' : '登录成功！'; $st.className = 'scan';
       stopQrPoll();
       loginStatus = r.loggedIn ? r : Object.assign({}, r, { loggedIn: true, pendingProfile: true, nickname: r.nickname || '网易云用户' });
+      var completed = loginRefreshRequestSeq;
       activeAccountProvider = 'netease';
+      markLoginWorkflowConnected('netease');
       renderUserBtn();
       setTimeout(async function () {
+        if (!isLoginRefreshCurrent('netease', completed)) return;
         var fresh = await refreshLoginStatus(true);
+        if (!isLoginRefreshCurrent('netease', completed)) return;
         if (!fresh || !fresh.loggedIn) {
           loginStatus = Object.assign({}, loginStatus, { loggedIn: true, pendingProfile: true });
           renderUserBtn();
@@ -1642,5 +1698,11 @@ async function checkQr() {
       $st.textContent = '扫码已确认，但没有拿到登录凭证，请刷新二维码重试'; $st.className = 'fail';
       stopQrPoll();
     }
-  } catch (e) { console.warn(e); }
+  } catch (e) {
+    if (isLoginRefreshCurrent('netease', seq)) {
+      document.getElementById('qr-status').textContent = '登录检查失败，正在重试，可刷新二维码';
+    }
+  } finally {
+    if (neteasePollingSeq === seq) neteasePollingSeq = null;
+  }
 }

@@ -1,0 +1,7 @@
+{
+  "identifier": "passport-browser",
+  "description": "Only the isolated Passport SDK can answer an outstanding request.",
+  "local": true,
+  "windows": ["passport"],
+  "permissions": ["allow-passport-reply"]
+}

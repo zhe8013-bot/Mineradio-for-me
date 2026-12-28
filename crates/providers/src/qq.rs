@@ -246,17 +246,73 @@ impl QqProvider {
         self.cookies.clear()
     }
 
-    pub fn extract_uin(&self) -> String {
-        let map = parse_cookie_map(&self.cookies.get());
-        for key in ["uin", "o_cookie", "p_uin", "wxuin"] {
-            if let Some(val) = map.get(key) {
-                let digits: String = val.chars().filter(|c| c.is_ascii_digit()).collect();
-                if !digits.is_empty() {
-                    return digits;
-                }
-            }
+    pub fn session_user(raw: &str) -> Option<String> {
+        let map = parse_cookie_map(raw);
+        if !["qm_keyst", "qqmusic_key", "music_key", "wxskey"]
+            .iter()
+            .any(|k| map.contains_key(*k))
+        {
+            return None;
         }
-        String::new()
+        let names =
+            if map.contains_key("wxopenid") || map.get("login_type").is_some_and(|s| s == "2") {
+                ["wxuin", "uin", "p_uin", "qqmusic_uin"]
+            } else {
+                ["uin", "qqmusic_uin", "wxuin", "p_uin"]
+            };
+        names
+            .iter()
+            .filter_map(|name| map.get(*name))
+            .filter_map(|v| v.trim_start_matches('o').parse::<u64>().ok())
+            .find(|v| *v != 0)
+            .map(|v| v.to_string())
+    }
+    pub fn extract_uin(&self) -> String {
+        Self::session_user(&self.cookie()).unwrap_or_default()
+    }
+    async fn profile(&self, uid: &str) -> Option<Value> {
+        let v: Value = self
+            .http
+            .client
+            .get("https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg")
+            .query(&[
+                ("cid", "205360838"),
+                ("userid", uid),
+                ("reqfrom", "1"),
+                ("g_tk", "5381"),
+                ("loginUin", uid),
+                ("hostUin", "0"),
+                ("format", "json"),
+                ("inCharset", "utf8"),
+                ("outCharset", "utf-8"),
+                ("notice", "0"),
+                ("platform", "yqq.json"),
+                ("needNewCode", "0"),
+            ])
+            .header("Referer", "https://y.qq.com/")
+            .header("Cookie", self.cookie())
+            .timeout(std::time::Duration::from_secs(7))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        if v["code"] == 1000 || v["result"] == 301 {
+            return None;
+        }
+        [
+            "/data/creator",
+            "/data/user",
+            "/data/profile",
+            "/creator",
+            "/data",
+        ]
+        .into_iter()
+        .find_map(|key| v.pointer(key).filter(|v| v.is_object()))
+        .cloned()
     }
 
     pub async fn musicu_post(&self, payload: Value) -> Result<Value, ProviderError> {
@@ -295,25 +351,30 @@ impl QqProvider {
         if uin.is_empty() {
             return Ok(json!({
                 "loggedIn": false,
-                "isVip": false,
-                "isSvip": false,
-                "vipState": "ordinary"
+                "provider":"qq","hasCookie": !self.cookie().is_empty()
             }));
         }
-        let probe = self
-            .musicu_post(json!({
-                "vip": {
-                    "module": "music.usercenter.VipQueryServer_V2",
-                    "method": "GetUserVipInfo",
-                    "param": { "uin": uin }
-                }
-            }))
-            .await
-            .unwrap_or_else(|_| json!({}));
+        let vip_request = self.musicu_post(json!({
+            "vip": {
+                "module": "music.usercenter.VipQueryServer_V2",
+                "method": "GetUserVipInfo",
+                "param": { "uin": uin }
+            }
+        }));
+        let (profile, probe) = tokio::join!(self.profile(&uin), vip_request);
+        if self.extract_uin() != uin {
+            return Ok(json!({"loggedIn":false,"stale":true}));
+        }
+        let profile = profile.unwrap_or_default();
+        let probe = probe.unwrap_or_default();
         let vip = normalize_qq_vip_payload(&probe, chrono::Utc::now().timestamp_millis());
         Ok(json!({
             "loggedIn": true,
-            "uin": uin,
+            "provider":"qq","uin":uin,"userId":uin,
+            "profileUnavailable":profile.is_null(),
+            "nickname":profile.get("nick").or_else(||profile.get("nickname")).or_else(||profile.get("name")),
+            "avatar":profile.get("headpic").or_else(||profile.get("avatar")),
+            "playbackKeyReady": true,
             "isVip": vip.is_vip,
             "isSvip": vip.is_svip,
             "vipType": vip.vip_type,
@@ -352,4 +413,17 @@ mod tests {
         assert!(res.is_vip);
         assert_eq!(res.vip_state, "svip");
     }
+}
+
+#[test]
+fn requires_playback_session_and_matches_wechat() {
+    assert!(QqProvider::session_user("uin=123").is_none());
+    assert_eq!(
+        QqProvider::session_user("uin=o00123; music_key=test").as_deref(),
+        Some("123")
+    );
+    assert_eq!(
+        QqProvider::session_user("uin=123; wxuin=456; login_type=2; wxskey=test").as_deref(),
+        Some("456")
+    );
 }

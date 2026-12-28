@@ -602,6 +602,14 @@ pub fn analyze_pcm_beat_map(mono_pcm: &[f32], sample_rate: u32) -> BeatMap {
 }
 
 pub fn decode_and_analyze_bytes(bytes: Vec<u8>, ext_hint: Option<&str>) -> Result<BeatMap, String> {
+    decode_limited(bytes, ext_hint, None)
+}
+
+pub fn decode_limited(
+    bytes: Vec<u8>,
+    ext_hint: Option<&str>,
+    intro: Option<f64>,
+) -> Result<BeatMap, String> {
     let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = ext_hint {
@@ -625,26 +633,65 @@ pub fn decode_and_analyze_bytes(bytes: Vec<u8>, ext_hint: Option<&str>) -> Resul
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| format!("AUDIO_DECODER_FAILED: {e}"))?;
 
-    let mut mono = Vec::new();
+    // Keep energy per hop instead of holding hours of decoded PCM.
+    let sr = sample_rate.max(8000) as f64;
+    let hop = ((sr * 0.0116).round() as usize).max(128);
+    let max = (intro.unwrap_or(14400.).clamp(1., 14400.) * sr) as usize;
+    let mut hp = Biquad::new(true, 34., 0.707, sr);
+    let mut lp = Biquad::new(false, 138., 0.85, sr);
+    let mut hit_hp = Biquad::new(true, 90., 0.707, sr);
+    let mut hit_lp = Biquad::new(false, 280., 0.85, sr);
+    let (mut low, mut hits) = (Vec::new(), Vec::new());
+    let (mut l, mut h, mut samples_seen) = (0., 0., 0usize);
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
-    while let Ok(packet) = format.next_packet() {
+    'packets: while let Ok(packet) = format.next_packet() {
         if packet.track_id() != track_id {
             continue;
         }
         if let Ok(decoded) = decoder.decode(&packet) {
             let spec = *decoded.spec();
             let channels = spec.channels.count().max(1);
+            if sample_buf.as_ref().is_some_and(|buf: &SampleBuffer<f32>| {
+                buf.capacity() < decoded.capacity() * channels
+            }) {
+                sample_buf = None
+            }
             let buf = sample_buf
                 .get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
             buf.copy_interleaved_ref(decoded);
             let samples = buf.samples();
             for frame in samples.chunks(channels) {
                 let sum: f32 = frame.iter().copied().sum();
-                mono.push(sum / channels as f32);
+                let x = (sum / channels as f32) as f64;
+                l += lp.process(hp.process(x)).powi(2);
+                h += hit_lp.process(hit_hp.process(x)).powi(2);
+                samples_seen += 1;
+                if samples_seen % hop == 0 {
+                    low.push((l / hop as f64).sqrt());
+                    hits.push((h / hop as f64).sqrt());
+                    l = 0.;
+                    h = 0.;
+                }
+                if samples_seen >= max {
+                    break 'packets;
+                }
             }
         }
     }
-    Ok(analyze_pcm_beat_map(&mono, sample_rate))
+    if samples_seen == 0 {
+        return Err("NO_AUDIO_SAMPLES".into());
+    }
+    let tail = samples_seen % hop;
+    if tail > 0 {
+        low.push((l / tail as f64).sqrt());
+        hits.push((h / tail as f64).sqrt());
+    }
+    Ok(build_beat_map_from_low_energy(
+        &low,
+        &hits,
+        hop as f64 / sr,
+        samples_seen as f64 / sr,
+    ))
 }
 
 #[cfg(test)]

@@ -396,8 +396,17 @@ impl BuiltInPlaylistLibrary {
     }
 
     pub fn add_track(&mut self, id: &str, raw_track: &Value) -> std::io::Result<bool> {
+        self.add_track_result(id, raw_track).map(|(ok, _)| ok)
+    }
+
+    /// Return (accepted, duplicate) so the UI can distinguish an existing song.
+    pub fn add_track_result(
+        &mut self,
+        id: &str,
+        raw_track: &Value,
+    ) -> std::io::Result<(bool, bool)> {
         let Some(track) = sanitize_track(raw_track) else {
-            return Ok(false);
+            return Ok((false, false));
         };
         let identity = track
             .get("builtInIdentity")
@@ -405,22 +414,22 @@ impl BuiltInPlaylistLibrary {
             .unwrap_or("")
             .to_string();
         let Some(pl) = self.playlists.iter_mut().find(|p| p.id == id) else {
-            return Ok(false);
+            return Ok((false, false));
         };
-        if pl.tracks.len() >= MAX_TRACKS_PER_PLAYLIST {
-            return Err(std::io::Error::other("TRACK_LIMIT_REACHED"));
-        }
         if pl
             .tracks
             .iter()
             .any(|t| t.get("builtInIdentity").and_then(Value::as_str) == Some(identity.as_str()))
         {
-            return Ok(true);
+            return Ok((true, true));
+        }
+        if pl.tracks.len() >= MAX_TRACKS_PER_PLAYLIST {
+            return Err(std::io::Error::other("TRACK_LIMIT_REACHED"));
         }
         pl.tracks.push(track);
         pl.updated_at = now_ms();
         self.save()?;
-        Ok(true)
+        Ok((true, false))
     }
 
     pub fn remove_track(&mut self, id: &str, index: usize) -> std::io::Result<bool> {
@@ -490,6 +499,14 @@ mod tests {
             .unwrap()
         );
 
+        assert_eq!(
+            lib.add_track_result(
+                &pl.id,
+                &json!({"provider":"netease","id":"101","name":"晴天"})
+            )
+            .unwrap(),
+            (true, true)
+        );
         let reloaded = BuiltInPlaylistLibrary::open(&dir);
         let page = reloaded.read_page(&pl.id, 0, 50).unwrap();
         assert_eq!(page.total, 2);

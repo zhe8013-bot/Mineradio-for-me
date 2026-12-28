@@ -112,8 +112,17 @@ impl QishuiProvider {
         let logged_in = self.has_login_cookie();
         json!({
             "loggedIn": logged_in,
-            "provider": "qishui",
-            "qrSize": 280,
+            "provider": "qishui", "label":"汽水音乐", "short":"QS",
+            "qrSize":280, "webSession":logged_in,"cookieReady":logged_in,"configured":logged_in,
+            "tokenConfigured":false, "oauthConfigured":false, "tokenSource":"",
+            "userId":"","nickname":"","vipType":0,"vipLevel":"none","isVip":false,
+            "isSvip":false,"vipLabel":"无VIP","membershipKnown":false,
+            "scope":"luna.openapi.platform.play_core","oauthScope":"luna.openapi.platform.play_core",
+            "playbackMode":if logged_in {"web-session"} else {"recommend-match"},
+            "capabilities":{"search":true,"relatedMedia":false,"feedSongTab":logged_in,
+                "lyric":true,"playableUrl":logged_in,"login":true,"webOAuth":false,
+                "userPlaylists":logged_in,"playlistTracks":logged_in,"webSession":logged_in},
+            "message":if logged_in {""} else {"请使用汽水音乐 App 扫描 Mineradio 中的汽水官方二维码；识别失败可改用抖音扫码。未登录时仅保留公开搜索匹配。"},
         })
     }
 
@@ -190,4 +199,111 @@ mod tests {
         assert!(u.contains("computer_name=My%20PC"));
         assert!(!u.contains('+'));
     }
+}
+
+pub fn session_fields(fields: &std::collections::HashMap<String, String>) -> Option<String> {
+    let valid = |v: &str| {
+        !v.is_empty() && v.len() <= 4096 && v.bytes().all(|b| b.is_ascii_graphic() && b != b';')
+    };
+    let keys = [
+        "sessionid",
+        "sessionid_ss",
+        "sid_tt",
+        "uid_tt",
+        "uid_tt_ss",
+        "sid_guard",
+        "passport_csrf_token",
+        "passport_csrf_token_default",
+        "ttwid",
+        "msToken",
+    ];
+    if !keys[..3]
+        .iter()
+        .any(|k| fields.get(*k).is_some_and(|v| valid(v)))
+    {
+        return None;
+    }
+    Some(
+        keys.iter()
+            .filter_map(|k| {
+                fields
+                    .get(*k)
+                    .filter(|v| valid(v))
+                    .map(|v| format!("{k}={v}"))
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
+}
+impl QishuiProvider {
+    pub async fn verify_session(&self, cookie: &str) -> Result<Value, ProviderError> {
+        let v: Value = self
+            .http
+            .client
+            .get("https://api.qishui.com/luna/pc/me")
+            .query(&[
+                ("aid", "386088"),
+                ("app_name", "luna_pc"),
+                ("device_platform", "PC"),
+                ("version_code", "3.5.2"),
+            ])
+            .header("Cookie", cookie)
+            .timeout(std::time::Duration::from_millis(6500))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        profile(&v)
+    }
+}
+fn profile(v: &Value) -> Result<Value, ProviderError> {
+    if v.get("status_code").is_some_and(|c| c != 0 && c != "0") {
+        return Err(ProviderError::Unauthorized);
+    }
+    let data = v.get("data").unwrap_or(v);
+    let user = [
+        "my_info",
+        "myInfo",
+        "user",
+        "user_info",
+        "userInfo",
+        "account",
+        "me",
+    ]
+    .iter()
+    .find_map(|k| data.get(k).filter(|v| v.is_object()))
+    .unwrap_or(data);
+    let field = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|k| user.get(k).or_else(|| data.get(k)).filter(|v| !v.is_null()))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let id = field(&["user_id", "userId", "uid", "id"]);
+    if !id
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty() && s != "0")
+        && id.as_u64().unwrap_or(0) == 0
+    {
+        return Err(ProviderError::Unauthorized);
+    }
+    Ok(
+        json!({"provider":"qishui","loggedIn":true,"profileReady":true,"sessionValidated":true,"webSession":true,"userId":id,"nickname":field(&["nickname","nick_name","name"]),"avatar":field(&["avatar","avatar_url"]),"status":"confirmed"}),
+    )
+}
+#[test]
+fn rejects_invalid_session_and_missing_identity() {
+    assert!(profile(&json!({"data":{}})).is_err());
+    assert!(profile(&json!({"status_code":403,"user_id":1})).is_err());
+    assert_eq!(
+        profile(&json!({"data":{"my_info":{"uid":"423"}}})).unwrap()["userId"],
+        "423"
+    );
+    assert!(session_fields(&parse_cookie_map("sessionid=bad\r\nvalue")).is_none());
+    assert_eq!(
+        session_fields(&parse_cookie_map("sessionid=example; unrelated=abc")).unwrap(),
+        "sessionid=example"
+    );
 }
