@@ -122,6 +122,14 @@ for ($i=0; $i -lt 60; $i++) {
 if ($i -ge 60) { throw 'Preview launch failed' }
 $ver = Invoke-RestMethod 'http://127.0.0.1:38761/api/app/version' -TimeoutSec 5
 if ($ver.version -ne '3.0.0-alpha.8') { throw 'Wrong version launched' }
-if (![BridgeUI]::Close($window) -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Preview exit failed' }
+# Keep the OS process handle open before posting WM_CLOSE. Unlike
+# Start-Process -PassThru, Get-Process only has an ID until first use.
+$null = $app.Handle
+Start-Sleep -Seconds 3
+if ($app.HasExited -or !$app.Responding) { throw 'Preview did not stay responsive' }
+if (![BridgeUI]::Close($window)) { throw 'WM_CLOSE failed' }
+if (!$app.WaitForExit(15000)) { throw 'Preview exit timed out' }
+Write-Host "Preview version $($ver.version) exited with code $($app.ExitCode)"
+if ($app.ExitCode -ne 0) { throw 'Unexpected exit code' }
 Assert-LegacyIntact
 Write-Host 'Accepted: Alpha.8 started and exited, old EXE, package metadata, shortcut and profile unchanged'
