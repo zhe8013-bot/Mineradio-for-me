@@ -3,11 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       draft:
-        description: Prepare an unpublished 2.2.5 release after validation
+        description: Prepare an unpublished 2.2.6 release after validation
         type: boolean
         default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
     runs-on: windows-latest
@@ -20,9 +21,15 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52304521858
+          name: Mineradio-Rust-Trial-win-x64
+          path: tested
       - name: Install 2.2.4 and test cancellation, side-by-side installation and launch
         shell: pwsh
-        run: ./scripts/test-bridge-2.2.5.ps1
+        run: ./scripts/test-upgrade-assistant.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: bridge
@@ -45,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           sed 's/\r$//' SHA256SUMS.txt | sha256sum -c -
-          gh api "repos/$GITHUB_REPOSITORY/contents/docs/update/bridge-2.2.5.md?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > notes.md
-          gh release create v2.2.5 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title 'Mineradio 2.2.5 · Rust Alpha.8 可选升级助手' --notes-file notes.md \
-            Mineradio-2.2.5-Setup.exe latest.yml latest-rust.yml SHA256SUMS.txt
+          gh api "repos/$GITHUB_REPOSITORY/contents/docs/update/bridge-2.2.6.md?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > notes.md
+          gh release create v2.2.6 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title 'Mineradio 2.2.6 · Rust Alpha.9 可选升级助手' --notes-file notes.md \
+            Mineradio-2.2.6-Setup.exe latest.yml latest-rust.yml SHA256SUMS.txt
