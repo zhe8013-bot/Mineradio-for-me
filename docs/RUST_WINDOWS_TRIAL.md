@@ -1,8 +1,8 @@
-# Mineradio 3.0.0-alpha.8 Windows x64 便携测试版
+# Mineradio 3.0.0-alpha.8 Windows x64 预发布版
 
 ## 首次运行
 
-在 Windows 10/11 x64 完整解压到新目录，双击 Mineradio.exe。不要覆盖旧包。保留 mineradio-memory.exe、WebView2Loader.dll、public 和 build。两个程序均未签名。若缺少 WebView2 Runtime，请从微软安装 Evergreen x64 运行时。无需安装 Node.js、npm 或 Electron。
+在 Windows 10/11 x64 上先从托盘退出旧版。运行 Setup.exe 安装到当前用户目录，之后使用 Mineradio Rust Preview 快捷方式启动。也可完整解压便携 ZIP 到新目录，双击 Mineradio.exe。保留所有随包文件。程序和安装包均未签名。若缺少 WebView2 Runtime，请从微软安装 Evergreen x64 运行时。无需安装 Node.js、npm 或 Electron。
 
 默认用户数据在 %APPDATA%\Mineradio-Rust-Trial，与旧测试版共用。需要保留数据时先退出并备份此目录。环境变量 MINERADIO_USER_DATA_DIR 可改变路径。登录会话保存在本机用户数据目录，按敏感文件保护，切勿分享。卸载前建议先退出各平台账号，再从托盘退出播放器。删除解压目录不会删除用户数据。
 
@@ -11,7 +11,7 @@
 - 恢复视觉存档读取格式、原生 JSON 导入导出、重复加歌提示和拖入本地音乐后的持久化。JSON 存档和拖入的封面各限制在 12 MB 以内。设置缓存目录后，新建的 Wallpaper Engine 静音副本使用所选位置。
 - 按原版工作区算法计算启动和退出全屏后的位置与尺寸。还原窗口时保留原有全屏或最大化状态。托盘左键可显示播放器。补齐失焦、显示器相邻信息和壁纸恢复通知。
 - 调整未登录状态、空歌单、收藏状态、播客分组和听歌时长判断。汽水使用 Passport，未提供旧版明文登录 Cookie 导出。
-- 当前为本地对照构建。已做离线回归与 Windows 交叉编译，外部平台实登、真实壁纸和系统清理尚未实测。详见随包的 PARITY.md。
+- GitHub Actions 检查窗口还原后的客户区、四角裁剪及场景停放。外部平台实登、真实壁纸和系统清理尚未实测。详见随包的 PARITY.md。
 
 ## alpha.7 退出全屏与独立壁纸窗口
 
@@ -66,7 +66,7 @@
 
 ## 验证范围
 
-Linux 交叉编译，已做离线 Rust 测试、JS 回归测试和本地 HTTP 检查。没有在 Windows 实机运行，未验证真实账号、官方 SDK 联网握手、Windows 证书链和外部 Wallpaper Engine、DWM、Explorer 和 UAC。尚不能认定与旧版完全等效。未发布正式更新。反馈时请提供系统版本、复现步骤和报错，勿提供 Cookie、二维码、验证码或账号数据。
+发布流程包含 Windows x64 测试、安装、启动和卸载检查。未验证真实账号、官方 SDK 联网握手、Windows 证书链和外部 Wallpaper Engine、DWM、Explorer 和 UAC。尚不能认定与旧版完全等效。未发布正式更新。反馈时请提供系统版本、复现步骤和报错，勿提供 Cookie、二维码、验证码或账号数据。
 
 ## Windows 源码构建
 

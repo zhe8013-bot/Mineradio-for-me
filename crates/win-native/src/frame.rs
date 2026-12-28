@@ -38,6 +38,11 @@ unsafe extern "system" fn guard(
         if msg == WM_STYLECHANGING && lp.0 != 0 {
             let change = &mut *(lp.0 as *mut STYLESTRUCT);
             change.styleNew = frameless(wp.0 as i32, change.styleNew);
+        } else if msg == WM_NCCALCSIZE && !IsZoomed(hwnd).as_bool() {
+            // USER32 can synthesize WS_EX_WINDOWEDGE for WS_THICKFRAME.
+            // Keep the resize style but give the WebView the full window.
+            // Tao still handles the maximized work area and auto-hide taskbar.
+            return LRESULT(0);
         } else if msg == WM_NCDESTROY {
             let _ = RemoveWindowSubclass(hwnd, Some(guard), id);
         }
@@ -141,9 +146,13 @@ fn hidden_win32_window_survives_repeated_style_and_source_restores() {
             SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP.0 as i32);
             SetWindowLongW(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW.0 as i32);
             assert_eq!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0, 0);
-            SetWindowLongW(hwnd, GWL_EXSTYLE, WS_EX_WINDOWEDGE.0 as i32);
+            SetWindowLongW(
+                hwnd,
+                GWL_EXSTYLE,
+                (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE).0 as i32,
+            );
             assert_eq!(
-                GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_WINDOWEDGE.0,
+                GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_CLIENTEDGE.0,
                 0
             );
             SetWindowPos(
@@ -157,6 +166,21 @@ fn hidden_win32_window_survives_repeated_style_and_source_restores() {
             )
             .unwrap();
             refresh(hwnd.0 as isize);
+            let mut outer = RECT::default();
+            let mut client = RECT::default();
+            GetWindowRect(hwnd, &mut outer).unwrap();
+            GetClientRect(hwnd, &mut client).unwrap();
+            assert_eq!(client.right, outer.right - outer.left);
+            assert_eq!(client.bottom, outer.bottom - outer.top);
+            assert_ne!(GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME.0, 0);
+            let region = CreateRectRgn(0, 0, 0, 0);
+            assert!(!region.0.is_null());
+            assert!(GetWindowRgn(hwnd, region).0 > 1);
+            assert!(PtInRegion(region, 480, 270).as_bool());
+            for (x, y) in [(0, 0), (959, 0), (0, 539), (959, 539)] {
+                assert!(!PtInRegion(region, x, y).as_bool());
+            }
+            let _ = DeleteObject(region);
             assert_eq!(source.park(), Ok(false));
             assert_eq!(source.park(), Ok(true));
             assert!(!IsWindowVisible(hwnd).as_bool());

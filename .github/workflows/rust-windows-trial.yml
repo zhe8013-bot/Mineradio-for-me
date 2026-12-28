@@ -1,21 +1,68 @@
 name: Build Rust Windows Trial
 on:
   workflow_dispatch:
+    inputs:
+      prepare_draft:
+        description: Stage validated packages in a draft prerelease on main
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   build-windows-x64:
     runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: cargo test --workspace --locked
       - run: cargo build --locked --release -p mineradio-desktop -p mineradio-win-native --features tauri-desktop
       - run: rustc --edition 2024 scripts/stage-rust-trial.rs -o stage.exe
       - run: .\stage.exe Mineradio-Rust-Trial target/release
+      - name: Build, install, launch and uninstall the preview
+        shell: pwsh
+        run: ./scripts/package-windows-trial.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: Mineradio-Rust-Trial-win-x64
-          path: Mineradio-Rust-Trial/
+          path: release/
+          if-no-files-found: error
           retention-days: 14
+
+  stage-draft:
+    needs: build-windows-x64
+    if: inputs.prepare_draft && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mineradio-Rust-Trial-win-x64
+          path: release
+      - name: Verify packages and create unpublished draft
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sed 's/\r$//' SHA256SUMS.txt | sha256sum -c -
+          version=$(awk '/^version:/ {print $2}' latest-rust.yml | tr -d '\r')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
+          setup="Mineradio-$version-Setup.exe"
+          zip="Mineradio-$version-Windows-x64.zip"
+          unzip -tq "$zip"
+          grep -Fq -- "- url: https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/$setup" latest-rust.yml
+          grep -Fq "sha512: $(openssl dgst -sha512 -binary "$setup" | base64 -w0)" latest-rust.yml
+          grep -Fq "size: $(stat -c %s "$setup")" latest-rust.yml
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --latest=false --title "Mineradio $version · Rust Windows x64 预发布版" \
+            --notes "Windows CI $GITHUB_RUN_ID" "$setup" "$zip" SHA256SUMS.txt latest-rust.yml

@@ -47,6 +47,36 @@ fn main() -> io::Result<()> {
         assert!(!file.contains("node_modules") && !file.ends_with(".node"));
         copy(Path::new(file), &out.join(file))?;
     }
+    // The source frontend is shared with the stable Electron release.
+    let version = include_str!("../Cargo.toml")
+        .split_once("[workspace.package]")
+        .unwrap()
+        .1
+        .lines()
+        .find_map(|line| line.strip_prefix("version = "))
+        .unwrap()
+        .trim_matches('"');
+    for (file, marker) in [
+        ("public/index.html", r#"class="update-version">v"#),
+        (
+            "public/js/modules/00-state/01-perf-render-state.js",
+            "currentVersion: '",
+        ),
+        (
+            "public/js/modules/00-state/01-perf-render-state.js",
+            "version: '",
+        ),
+    ] {
+        let path = out.join(file);
+        let content = fs::read_to_string(&path)?;
+        let (_, rest) = content.split_once(marker).expect("update version field");
+        let old = rest.split(['<', '\'']).next().unwrap();
+        assert!(!old.is_empty() && old.chars().all(|c| c.is_ascii_digit() || c == '.'));
+        fs::write(
+            path,
+            content.replacen(&format!("{marker}{old}"), &format!("{marker}{version}"), 1),
+        )?;
+    }
     copy(Path::new("docs/RUST_PARITY.md"), &out.join("PARITY.md"))?;
     copy(
         Path::new("docs/RUST_WINDOWS_TRIAL.md"),
