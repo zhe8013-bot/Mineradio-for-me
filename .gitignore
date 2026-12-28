@@ -2,6 +2,9 @@
 node_modules/
 
 # Build output
+target/
+src-tauri/target/
+src-tauri/gen/
 dist/
 dist-*/
 out/

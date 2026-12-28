@@ -1,0 +1,48 @@
+{
+  "identifier": "main-desktop-capability",
+  "description": "Grants the Mineradio main window access to local loopback IPC and window controls.",
+  "local": true,
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*"
+    ]
+  },
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-desktop_window_start_drag",
+    "allow-desktop_window_minimize",
+    "allow-desktop_window_restore",
+    "allow-desktop_window_toggle_maximize",
+    "allow-desktop_window_toggle_fullscreen",
+    "allow-desktop_window_exit_fullscreen_windowed",
+    "allow-desktop_window_get_state",
+    "allow-desktop_window_close",
+    "allow-desktop_window_get_close_behavior",
+    "allow-desktop_window_set_close_behavior",
+    "allow-fx_autosave_save",
+    "allow-memory_get_snapshot",
+    "allow-memory_trim_app",
+    "allow-login_easter_egg_status",
+    "allow-login_easter_egg_unlock",
+    "allow-login_easter_egg_reset",
+    "allow-built_in_playlists_list",
+    "allow-built_in_playlist_page",
+    "allow-built_in_playlist_create",
+    "allow-built_in_playlist_rename",
+    "allow-built_in_playlist_delete",
+    "allow-built_in_playlist_add_track",
+    "allow-built_in_playlist_remove_track",
+    "allow-built_in_playlist_reorder_track",
+    "allow-local_library_list",
+    "allow-local_library_lyric",
+    "allow-update_get_state",
+    "allow-wallpaper_mode_set",
+    "allow-wallpaper_mode_status",
+    "allow-full_desktop_set_software_lock",
+    "allow-full_desktop_set_icons_visible",
+    "allow-full_desktop_icon_shields"
+  ]
+}

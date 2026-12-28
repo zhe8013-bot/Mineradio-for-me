@@ -1,0 +1,24 @@
+[package]
+name = "mineradio-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aes.workspace = true
+base64.workspace = true
+cbc.workspace = true
+chrono.workspace = true
+ecb.workspace = true
+hex.workspace = true
+md-5.workspace = true
+mineradio-core-types = { path = "../core-types" }
+qrcode.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
