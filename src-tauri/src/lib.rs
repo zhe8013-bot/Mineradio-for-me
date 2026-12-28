@@ -614,12 +614,8 @@ pub fn run_desktop_app() {
                     mineradio_win_native::corners::sync_main(native_handle);
                 }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    // Handle both modes explicitly. Do not destroy the WebView
-                    // here while Tauri is also processing the queued app exit.
-                    api.prevent_close();
-                    let close_mode = handle.state::<Arc<DesktopCore>>().get_close_behavior();
-                    eprintln!("Main window close requested ({close_mode})");
-                    if close_mode == "tray" {
+                    if handle.state::<Arc<DesktopCore>>().get_close_behavior() == "tray" {
+                        api.prevent_close();
                         if let Some(win) = handle.get_webview_window("main") {
                             let _ = win.hide();
                         }
@@ -634,9 +630,7 @@ pub fn run_desktop_app() {
         .expect("build tauri app")
         .run(move |_app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                eprintln!("Desktop cleanup started");
                 core_cleanup.shutdown_cleanup();
-                eprintln!("Desktop cleanup complete");
             }
         });
 }

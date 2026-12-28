@@ -39,6 +39,47 @@ foreach ($file in $files) {
 }
 $env:MINERADIO_USER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'isolated-profile'
 $env:MINERADIO_DISABLE_SYSTEM_MEMORY_PURGE = '1'
+# .NET's MainWindowHandle can pick an untitled WebView2 helper. Only
+# address the visible, named window of the process we just installed.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PlayerWindow {
+    private delegate bool Visitor(IntPtr hwnd, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor cb, IntPtr param);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern int GetWindowTextW(IntPtr hwnd, [Out] StringBuilder text, int size);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg,
+        IntPtr wp, IntPtr lp, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+
+    public static IntPtr Find(uint pid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hwnd, param) => {
+            uint owner;
+            GetWindowThreadProcessId(hwnd, out owner);
+            if (owner != pid || !IsWindowVisible(hwnd)) return true;
+            var title = new StringBuilder(256);
+            GetWindowTextW(hwnd, title, title.Capacity);
+            if (title.ToString() != "Mineradio") return true;
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static bool Responds(IntPtr hwnd) {
+        IntPtr result;
+        return hwnd != IntPtr.Zero && SendMessageTimeoutW(hwnd, 0, IntPtr.Zero, IntPtr.Zero,
+            2, 5000, out result) != IntPtr.Zero;
+    }
+    public static bool Close(uint pid) {
+        var hwnd = Find(pid);
+        return hwnd != IntPtr.Zero && PostMessageW(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+'@
 $stderr = Join-Path $env:RUNNER_TEMP 'mineradio-stderr.log'
 $app = Start-Process -RedirectStandardError $stderr -FilePath "$installed\Mineradio.exe" -WorkingDirectory $installed -PassThru
 try {
@@ -47,7 +88,7 @@ try {
         Start-Sleep -Seconds 1
         $app.Refresh()
         if ($app.HasExited) { throw "Application exited on startup $($app.ExitCode)" }
-        if ($app.MainWindowHandle -eq 0) { continue }
+        if ([PlayerWindow]::Find($app.Id) -eq [IntPtr]::Zero) { continue }
         $base = 'http://127.0.0.1:38761'
         $runtime = Invoke-RestMethod "$base/api/desktop/runtime" -TimeoutSec 5
         $info = Invoke-RestMethod "$base/api/app/version" -TimeoutSec 5
@@ -55,7 +96,7 @@ try {
         if ($runtime.backend -ne 'rust' -or $runtime.node -ne $false -or $info.version -ne $version -or $page.StatusCode -ne 200) { throw 'Unexpected runtime' }
         Start-Sleep -Seconds 3
         $app.Refresh()
-        if ($app.HasExited -or !$app.Responding) { throw 'Application stopped responding' }
+        if ($app.HasExited -or ![PlayerWindow]::Responds([PlayerWindow]::Find($app.Id))) { throw 'Application stopped responding' }
         Write-Host "Windows startup OK, version $version, Rust runtime, $($files.Count) matching files"
         $ready = $true
         break
@@ -64,17 +105,19 @@ try {
 } finally {
     if (!$app.HasExited) {
         $app.Refresh()
-        $sent = $app.CloseMainWindow()
-        Write-Host "Main HWND $($app.MainWindowHandle), title '$($app.MainWindowTitle)', close sent = $sent"
+        $window = [PlayerWindow]::Find($app.Id)
+        $sent = [PlayerWindow]::Close($app.Id)
+        Write-Host "Mineradio main HWND $window, close sent = $sent"
         if (!$app.WaitForExit(15000)) {
             $app.Refresh()
-            Write-Host "Remaining HWND $($app.MainWindowHandle), title '$($app.MainWindowTitle)', responding = $($app.Responding)"
+            Write-Host "Remaining Mineradio HWND $([PlayerWindow]::Find($app.Id))"
             $app.Kill()
             Get-Content $stderr -Tail 15
             throw 'Window did not close cleanly'
         }
         Get-Content $stderr -Tail 15
         if (!$sent -or $app.ExitCode -ne 0) { throw "Unexpected exit $($app.ExitCode)" }
+        Write-Host "Mineradio exited cleanly ($($app.ExitCode))"
     }
 }
 $remove = Start-Process "$installed\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
