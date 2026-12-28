@@ -1,0 +1,51 @@
+name: Verify Electron to Rust upgrade assistant
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Prepare an unpublished 2.2.5 release after validation
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install 2.2.4 and test cancellation, side-by-side installation and launch
+        shell: pwsh
+        run: ./scripts/test-bridge-2.2.5.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+  draft:
+    needs: windows
+    if: inputs.draft && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bridge
+      - name: Check hashes and prepare draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sed 's/\r$//' SHA256SUMS.txt | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/contents/docs/update/bridge-2.2.5.md?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > notes.md
+          gh release create v2.2.5 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title 'Mineradio 2.2.5 · Rust Alpha.8 可选升级助手' --notes-file notes.md \
+            Mineradio-2.2.5-Setup.exe latest.yml latest-rust.yml SHA256SUMS.txt
