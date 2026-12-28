@@ -1,5 +1,11 @@
 # Changelog
 
+## [Rust Alpha.10 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.10) 与 [升级助手 2.2.7](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.7)
+
+- 修复透明背景下启动时出现 Windows 标题栏、两套窗口按钮和亮边的问题。主窗口在首次显示前就启用无边框处理，保留拖动缩放和窗口圆角。
+- 升级助手 2.2.7 为本仓库的 Electron 2.2.3 和 2.2.4 用户提供可选的 Alpha.10 并行安装，保留原播放器、快捷方式和用户数据。
+- [Windows 自动化测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52307517901) 已检查启动、切换焦点、最大化还原和两次全屏往返后的窗口边缘，并验证旧版数据迁移。测试使用纯色背景，未覆盖真实 Wallpaper Engine 场景。
+
 ## [2.2.6 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.6) 和 [Rust Alpha.9 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.9)
 
 首次使用当前 Windows 用户的默认目录启动时，检测到旧版 Mineradio 后会询问是否导入。先从托盘退出旧版，选择“是”即可在本机自动复制。选择“否”将不再询问，选择“取消”下次再问。原版和原文件都会保留。

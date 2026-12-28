@@ -1,3 +1,23 @@
+# Mineradio [Rust Alpha.10 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.10) 与 [升级助手 2.2.7](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.7)
+
+修复透明背景下启动时出现 Windows 标题栏、两套窗口按钮和亮边的问题。主窗口在首次显示前就启用无边框处理，保留拖动缩放和窗口圆角。
+
+升级助手 2.2.7 为本仓库的 Electron 2.2.3 和 2.2.4 用户提供可选的 Alpha.10 并行安装，保留原播放器、快捷方式和用户数据。 已安装 Rust 的用户请从 Mineradio Rust Preview 检查更新。GitHub Latest 的 `latest.yml` 指向 2.2.7，`latest-rust.yml` 指向 Alpha.10。
+
+[Windows 自动化测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52307517901) 已检查启动、切换焦点、最大化还原和两次全屏往返后的窗口边缘，并验证旧版数据迁移。测试使用纯色背景，未覆盖真实 Wallpaper Engine 场景。 [旧版升级测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52308466375) 验证安装确认、取消、导入及旧版文件完整性。
+
+| Windows x64 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [Mineradio-3.0.0-alpha.10-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Setup.exe) | 6598261 | `0ac4b9533d6ed2eb57c4e33c7dfed594d0fc0685592f4a6c65d3d5ee6e9b821c` |
+| [Mineradio-3.0.0-alpha.10-Windows-x64.zip](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Windows-x64.zip) | 8491680 | `33e23b104b46e8d4bff9d4fbaaf781b5cdf315a78cee77f51e9501b5dfa048a5` |
+| [Mineradio-2.2.7-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.7/Mineradio-2.2.7-Setup.exe) | 6679809 | `008d9adc1677e7dce2837c71ded40c57ea6cbe0790d521b462a92b883f98d84e` |
+
+建议的仓库简介如下。
+
+> 基于 XxHuberrr 原作的 Mineradio 个人维护版。Rust Alpha.10 修复透明窗口启动时的双标题栏和亮边，2.2.7 升级助手保留原版并支持本机导入。
+
+---
+
 # Mineradio 2.2.6 升级助手与 Rust Alpha.9 预发布版
 
 [助手发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.6) · [预览版发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.9) · [原版升级测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52305266457) · [Rust 迁移测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52304521858)

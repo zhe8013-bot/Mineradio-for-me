@@ -10,9 +10,11 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器，保留原作的搜�
 
 ## 当前版本
 
-### [Rust Alpha.9 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.9) 与 [升级助手 2.2.6](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.6)
+### [Rust Alpha.10 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.10) 与 [升级助手 2.2.7](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.7)
 
-本仓库的 Electron 2.2.3、2.2.4 安装版可在联网启动后下载 2.2.6，选择“重启并安装”，确认并行安装 Rust Alpha.9。已安装 Rust 的用户请直接用 Rust 更新入口。后续从 **Mineradio Rust Preview** 启动，旧版仍可能提示升级。
+修复透明背景下启动时出现 Windows 标题栏、两套窗口按钮和亮边的问题。主窗口在首次显示前就启用无边框处理，保留拖动缩放和窗口圆角。
+
+本仓库的 Electron 2.2.3、2.2.4 安装版可在联网启动后下载 2.2.7，选择“重启并安装”，确认并行安装 Rust Alpha.10。已安装 Rust 的用户请直接用 Rust 更新入口。后续从 **Mineradio Rust Preview** 启动，旧版仍可能提示升级。
 
 首次使用当前 Windows 用户的默认目录启动时，检测到旧版 Mineradio 后会询问是否导入。先从托盘退出旧版，选择“是”即可在本机自动复制。选择“否”将不再询问，选择“取消”下次再问。原版和原文件都会保留。
 
@@ -39,7 +41,7 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器，保留原作的搜�
 
 ## 下载与安装
 
-**Windows 10/11 x64** 旧版用户可下载 [2.2.6 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.6/Mineradio-2.2.6-Setup.exe)。直接安装 Rust 预览版可选 [Alpha.9 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.9/Mineradio-3.0.0-alpha.9-Setup.exe) 或 [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.9/Mineradio-3.0.0-alpha.9-Windows-x64.zip)。需要 WebView2 Runtime，无需 Node.js。请先备份两个版本的用户数据，详见[导入说明](./docs/RUST_WINDOWS_TRIAL.md)。
+**Windows 10/11 x64** 旧版用户可下载 [2.2.7 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.7/Mineradio-2.2.7-Setup.exe)。直接安装 Rust 预览版可选 [Alpha.10 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Setup.exe) 或 [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Windows-x64.zip)。需要 WebView2 Runtime，无需 Node.js。请先备份两个版本的用户数据，详见[导入说明](./docs/RUST_WINDOWS_TRIAL.md)。
 
 **Electron 正式版**
 
