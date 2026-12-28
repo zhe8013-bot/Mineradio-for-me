@@ -1,12 +1,31 @@
 # Mineradio · Windows 沉浸式音乐播放器
 
+**Rust/Tauri 预览版安装包仅 6.60 MB，比 Electron 2.2.4 小 94.4%。** 同机实测 6 轮，后续启动耗时中位数从 **964 毫秒降至 748 毫秒**。 [下载 Alpha.10](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.10) · [查看 Windows 实测](./docs/WINDOWS_COMPARISON.md)
+
 Mineradio 把本地曲库和网易云音乐、QQ 音乐、酷狗音乐、汽水音乐放在同一个播放器里。工作时，可以把主窗口收进托盘，只留下桌面歌词。想专心听一张专辑时，切到全屏，用封面、视频或 Wallpaper Engine 壁纸做背景，看歌词逐字高亮、粒子随节拍起伏。
 
-[选择版本与下载](#选择版本与下载) · [从旧版迁移](#从旧版迁移) · [更新记录](./CHANGELOG.md) · [隐私说明](./PRIVACY.md)
+[重构亮点](#rust-重构带来了什么) · [选择版本与下载](#选择版本与下载) · [从旧版迁移](#从旧版迁移) · [更新记录](./CHANGELOG.md) · [隐私说明](./PRIVACY.md)
 
 ![Mineradio 暗场启动页](./docs/assets/readme/cinema-beat-smoke.png)
 
 **原作与维护**　[XxHuberrr](https://github.com/XxHuberrr) 是 Mineradio 的原作者和主要开发者。[原项目](https://github.com/XxHuberrr/Mineradio-paused) 宣布长期停更后，[zhe8013-bot](https://github.com/zhe8013-bot) 基于原作 `2.2.0` 继续个人维护，保留原作设计、提交历史、版权与社区致谢。更新按个人使用需要安排。
+
+## Rust 重构带来了什么
+
+**每次下载完整安装包，少传约 111 MB。** Rust 版用 Tauri 管理桌面窗口，音频处理和本地服务也由 Rust 接手。界面复用系统的 WebView2，安装包无需再捆绑 Electron 和 Node.js。原有开场动画、歌词舞台和 3D 歌单架都保留了。
+
+| 同一台 Windows 测试机 | Electron 2.2.4 | Rust Alpha.10 | 变化 |
+| --- | ---: | ---: | ---: |
+| 安装包 | 117.66 MB | 6.60 MB | 小 94.4% |
+| 安装目录文件总量 | 414.82 MB | 20.44 MB | 小 95.1% |
+| 后续启动耗时中位数 | 964 毫秒 | 748 毫秒 | 缩短 22.4% |
+| 启动后进程树专用提交内存中位数 | 337.5 MiB | 296.8 MiB | 减少 12.1% |
+
+两版各预热一次后交替启动 6 轮，计时到主窗口可见且本地服务响应。Rust 有 5 轮更快，另一次用了 2.65 秒，拉高了平均耗时。首次启动也更慢（6.16 秒，对比 2.13 秒）。安装目录不含系统共享的 WebView2，内存统计包括子进程。[查看测试条件、平均值和限制](./docs/WINDOWS_COMPARISON.md)
+
+- **大壁纸库少做重复工作。** 同一目录只扫描一次，最多用四个线程并行读取项目。再次导入时复用本次运行中未变化的项目。在 [500 个模拟项目的测试](./crates/win-native/src/wallpaper_library.rs) 中，第二次扫描复用了全部 500 条记录。修改一个并删除一个后，仍能复用 498 条。
+- **动态背景少几步操作。** 自动查找 Steam 库和 Wallpaper Engine，校验引擎签名的同时准备场景。连接成功后，播放画面和底部控制栏共用同一个场景，无需手选捕获窗口。Alpha.10 还修复了透明背景下的双标题栏和亮边。
+- **换版本也能接着听。** 新旧版可以并行安装。首次启动确认导入后，Rust 版会在本机合并歌单和听歌记录，恢复播放队列、进度、壁纸与偏好。原版和原数据保留，已有的 Rust 设置优先。
 
 ## 用 Mineradio 听歌
 

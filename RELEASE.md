@@ -14,7 +14,9 @@
 
 ## 项目简介
 
-Mineradio 是一款 Windows 沉浸式音乐播放器，支持本地曲库、网易云音乐、QQ 音乐、酷狗音乐和汽水音乐。你可以在 3D 歌单架上选歌，让歌词、粒子和镜头随音乐变化，也可以用本地视频或 Wallpaper Engine 壁纸做背景。基于 XxHuberrr 原作的个人维护版，提供 Electron 正式版和 Rust/Tauri 预览版，支持应用内更新与旧版数据导入。
+Mineradio｜Windows 沉浸式音乐播放器。Rust/Tauri 预览版 Alpha.10 安装包仅 6.60 MB，比 Electron 2.2.4 小 94.4%。同机实测，首次启动后 6 轮启动耗时中位数缩短 22.4%。支持本地曲库、四大音乐平台、逐字歌词、节拍动效、3D 歌单架和 Wallpaper Engine 动态背景，可导入旧版歌单、进度与设置。基于 XxHuberrr 原作的个人维护版。
+
+[查看 Rust 重构前后的体积、启动和内存对比](./docs/WINDOWS_COMPARISON.md)
 
 ---
 
