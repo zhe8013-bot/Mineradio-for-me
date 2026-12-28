@@ -135,7 +135,9 @@ files:
 path: $url
 sha512: $sha
 "@ | Set-Content -Encoding utf8NoBOM release/latest-rust.yml
-@(Get-ChildItem release -File -Exclude SHA256SUMS.txt) | ForEach-Object {
-    (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
-} | Set-Content -Encoding ascii release/SHA256SUMS.txt
+$sums = foreach ($name in @($installer, $zip, 'latest-rust.yml')) {
+    $hash = Get-FileHash -LiteralPath (Join-Path 'release' $name) -Algorithm SHA256
+    $hash.Hash.ToLowerInvariant() + '  ' + $name
+}
+Set-Content -Path release/SHA256SUMS.txt -Value $sums -Encoding ascii
 Get-Content release/SHA256SUMS.txt
