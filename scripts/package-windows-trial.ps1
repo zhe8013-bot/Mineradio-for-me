@@ -39,7 +39,8 @@ foreach ($file in $files) {
 }
 $env:MINERADIO_USER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'isolated-profile'
 $env:MINERADIO_DISABLE_SYSTEM_MEMORY_PURGE = '1'
-$app = Start-Process "$installed\Mineradio.exe" -WorkingDirectory $installed -PassThru
+$stderr = Join-Path $env:RUNNER_TEMP 'mineradio-stderr.log'
+$app = Start-Process -RedirectStandardError $stderr -FilePath "$installed\Mineradio.exe" -WorkingDirectory $installed -PassThru
 try {
     $ready = $false
     for ($i=0; $i -lt 60; $i++) {
@@ -62,8 +63,18 @@ try {
     if (!$ready) { throw 'No main window' }
 } finally {
     if (!$app.HasExited) {
-        $null = $app.CloseMainWindow()
-        if (!$app.WaitForExit(15000)) { $app.Kill(); throw 'Window did not close cleanly' }
+        $app.Refresh()
+        $sent = $app.CloseMainWindow()
+        Write-Host "Main HWND $($app.MainWindowHandle), title '$($app.MainWindowTitle)', close sent = $sent"
+        if (!$app.WaitForExit(15000)) {
+            $app.Refresh()
+            Write-Host "Remaining HWND $($app.MainWindowHandle), title '$($app.MainWindowTitle)', responding = $($app.Responding)"
+            $app.Kill()
+            Get-Content $stderr -Tail 15
+            throw 'Window did not close cleanly'
+        }
+        Get-Content $stderr -Tail 15
+        if (!$sent -or $app.ExitCode -ne 0) { throw "Unexpected exit $($app.ExitCode)" }
     }
 }
 $remove = Start-Process "$installed\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
