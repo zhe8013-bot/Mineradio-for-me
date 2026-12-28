@@ -10,6 +10,12 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器，保留原作的搜�
 
 ## 当前版本
 
+### [3.0.0-alpha.8 · Rust/Tauri 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8)
+
+改进退出全屏后的窗口边框和四角裁剪、Wallpaper Engine 场景接入与本地曲库。使用 WebView2，无需 Node.js。Windows 自动检查和实际设备上的验证范围见[功能对照记录](./docs/RUST_PARITY.md)。
+
+### 2.2.4 · Electron 正式版
+
 **2.2.4 · 汽水扫码放大与真实自动更新**，基于原作 2.2.0 的个人二创维护版。
 
 - 汽水音乐登录二维码在专用登录面板中放大为 `280×280`；已用 Android 17 手机和汽水音乐 21.7.0 真机验证扫码、确认和网页会话建立。
@@ -23,6 +29,10 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器，保留原作的搜�
 完整变更见 [更新记录](./CHANGELOG.md)。
 
 ## 下载与安装
+
+**Rust 预发布版**（Windows 10/11 x64）可下载 [Alpha.8 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.8/Mineradio-3.0.0-alpha.8-Setup.exe) 或 [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.8/Mineradio-3.0.0-alpha.8-Windows-x64.zip)，详见[校验值与已知限制](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8)。先从托盘退出旧版并备份 `%APPDATA%\Mineradio-Rust-Trial`。安装后用 Mineradio Rust Preview 快捷方式启动。旧 Rust 测试版通过独立清单检查更新，同版本号的本地包需手动更新。
+
+**Electron 正式版**
 
 从本仓库的 [Mineradio 2.2.4 发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.4) 下载并运行 `Mineradio-2.2.4-Setup.exe`，适用于 Windows x64。发布页同时提供版本说明、源码、`latest.yml` 和 `SHA256SUMS.txt` 校验文件。
 

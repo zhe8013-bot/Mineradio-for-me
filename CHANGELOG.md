@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.0.0-alpha.8](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8) — Rust/Tauri Windows 预发布版
+
+- 退出全屏后恢复工作区布局，保留窗口缩放，修正系统边框占用内容区的问题。托盘左键可恢复播放器。
+- 自动识别 Wallpaper Engine 并接入本次启动的场景，反复检查场景源窗口是否移回桌面。静音副本使用所选缓存目录。
+- 恢复视觉存档导入导出、拖入本地歌曲后的持久化和重复提示。修正四个平台未登录状态、空歌单、收藏与听歌记录判断。
+- 提供当前用户安装包和便携 ZIP。应用使用 Rust、Tauri 和 WebView2，无需 Node.js、npm 或 Electron。
+
+自动化检查使用测试窗口，尚未覆盖真实 Wallpaper Engine、混合 DPI 多屏、第三方扫码登录、会员播放和提权清理系统内存。旧版明文登录 Cookie 导出未迁移，Spotify 服务接口已移除。完整差异见[功能对照记录](https://github.com/zhe8013-bot/Mineradio-for-me/blob/v3.0.0-alpha.8/docs/RUST_PARITY.md)。
+
 ## v2.2.4 — 汽水扫码放大与真实自动更新
 
 - 汽水音乐登录二维码从 `156×156` 放大为 `280×280`，只调整汽水登录面板，网易云、QQ、酷狗、Spotify 布局保持原样。

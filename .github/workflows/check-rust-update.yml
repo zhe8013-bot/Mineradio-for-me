@@ -1,0 +1,58 @@
+name: Verify published Rust desktop update
+on:
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Previous Rust version for the update check
+        type: string
+        required: true
+      sync:
+        description: Add the published preview manifest if the stable release has no Rust feed
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  sync-feed:
+    if: inputs.sync && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy the verified Rust manifest without overwriting any release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/contents/docs/update/latest-rust.yml?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > expected.yml
+          version=$(awk '/^version:/ {print $2}' expected.yml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
+          gh api "repos/$repo/releases/tags/v$version" | jq -e '.prerelease and (.draft | not)'
+          gh release download "v$version" --repo "$repo" -p latest-rust.yml
+          sed 's/\r$//' latest-rust.yml | cmp expected.yml -
+          gh api "repos/$repo/releases/latest" > stable.json
+          tag=$(jq -r '.tag_name' stable.json)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if ! jq -e '.assets[] | select(.name == "latest-rust.yml")' stable.json >/dev/null; then
+            gh release upload "$tag" latest-rust.yml --repo "$repo"
+          fi
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$repo/releases/latest/download/latest-rust.yml" -o live.yml
+          cmp latest-rust.yml live.yml
+          sha256sum live.yml
+
+  check-update:
+    needs: sync-feed
+    if: always() && !cancelled() && (needs.sync-feed.result == 'success' || !inputs.sync)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the live feed and verify the installer without running it
+        env:
+          PREVIOUS: ${{ inputs.previous }}
+        run: cargo run --locked -p mineradio-server --example check_rust_update -- "$env:PREVIOUS"

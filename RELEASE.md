@@ -1,3 +1,27 @@
+# Mineradio 3.0.0-alpha.8 · Rust Windows x64 预发布版
+
+[预发布页面](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8) · [Windows 构建与验证](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52298479418) · [版本差异](./docs/RUST_PARITY.md)
+
+- 退出全屏后恢复工作区布局，保留窗口缩放，修正系统边框占用内容区的问题。托盘左键可恢复播放器。
+- 自动识别 Wallpaper Engine 并接入本次启动的场景，反复检查场景源窗口是否移回桌面。静音副本使用所选缓存目录。
+- 恢复视觉存档导入导出、拖入本地歌曲后的持久化和重复提示。修正四个平台未登录状态、空歌单、收藏与听歌记录判断。
+- 提供当前用户安装包和便携 ZIP。应用使用 Rust、Tauri 和 WebView2，无需 Node.js、npm 或 Electron。
+
+| Windows x64 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [Mineradio-3.0.0-alpha.8-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.8/Mineradio-3.0.0-alpha.8-Setup.exe) | 6486377 | `e09b1f87d93d5d5ad9f5f670f9d80b03cc72c2bf02c93b4930cb1cd58813e587` |
+| [Mineradio-3.0.0-alpha.8-Windows-x64.zip](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.8/Mineradio-3.0.0-alpha.8-Windows-x64.zip) | 8340284 | `057fb11426772ff7d0c6cc8324e9d7d3cf62c14c16798392a538f40c6f1ae7cd` |
+
+建议的仓库简介如下。
+
+> 基于 XxHuberrr 原作的 Mineradio 个人维护版。Windows 正式版 2.2.4 支持汽水扫码与应用内更新。Rust/Tauri 预发布版 3.0.0-alpha.8 改进全屏还原、圆角、Wallpaper Engine 场景接入及本地曲库，无需 Node.js。
+
+Rust 更新清单 `latest-rust.yml` 指向此预发布版的完整安装包。为兼容已发出的测试版，当前正式 Release 同时附带这份独立清单，供 `releases/latest/download/latest-rust.yml` 读取。发布下一正式版时需保留该文件。Electron 继续使用 `latest.yml`。两个通道均需保留自身的校验值。
+
+自动化检查使用测试窗口，尚未覆盖真实 Wallpaper Engine、混合 DPI 多屏、第三方扫码登录、会员播放和提权清理系统内存。旧版明文登录 Cookie 导出未迁移，Spotify 服务接口已移除。完整差异见[功能对照记录](https://github.com/zhe8013-bot/Mineradio-for-me/blob/v3.0.0-alpha.8/docs/RUST_PARITY.md)。
+
+---
+
 # Mineradio 2.2.4 汽水扫码放大与自动更新验证
 
 ## 发布状态
