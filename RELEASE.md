@@ -1,3 +1,23 @@
+# Mineradio 2.2.5 · Rust Alpha.8 可选升级助手
+
+[发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.5) · [Windows 验证](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52301204730) · [升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.5/Mineradio-2.2.5-Setup.exe)
+
+本仓库的 Electron 2.2.3 和 2.2.4 安装版可在联网启动时发现 2.2.5。点击更新入口下载，选择“重启并安装”后，旧版会退出。助手会询问是否安装 Rust Alpha.8 预发布版。选择“否”可取消，再用原快捷方式打开旧版。
+
+确认后，助手会并行安装并启动预览版，保留原播放器、快捷方式和数据。账号、歌单与设置不会自动复制。后续请使用 **Mineradio Rust Preview** 快捷方式。旧版仍可能提示 2.2.5，已有 Rust 安装时助手会跳过安装。
+
+2.2.5 是助手版本。Electron 播放器保留 2.2.4，Rust 播放器保留 3.0.0-alpha.8。本次发布作为 GitHub Latest，保留两份独立更新清单。助手内置原始 Alpha.8 安装包，Windows 测试同时核对了取消和确认路径。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `Mineradio-2.2.5-Setup.exe` | 6567891 | `654459778b4b6f043e1c1a197d01e805198ebd676614c090295c97b48cb846ee` |
+
+建议的仓库简介如下。
+
+> 基于 XxHuberrr 原作的 Mineradio 个人维护版。Windows 升级助手 2.2.5 支持从 Electron 2.2.3 或 2.2.4 选装 Rust Alpha.8 预发布版。保留原播放器与数据，两个版本独立运行。
+
+---
+
 # Mineradio 3.0.0-alpha.8 · Rust Windows x64 预发布版
 
 [预发布页面](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8) · [Windows 构建与验证](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52298479418) · [版本差异](./docs/RUST_PARITY.md)

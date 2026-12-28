@@ -1,5 +1,11 @@
 # Changelog
 
+## [v2.2.5](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.5) — Windows 可选升级助手
+
+- 本仓库的 Electron 2.2.3 和 2.2.4 安装版可在联网启动时发现 2.2.5。点击更新入口下载，选择“重启并安装”后，旧版会退出。助手会询问是否安装 Rust Alpha.8 预发布版。选择“否”可取消，再用原快捷方式打开旧版。
+- 确认后，助手会并行安装并启动预览版，保留原播放器、快捷方式和数据。账号、歌单与设置不会自动复制。后续请使用 **Mineradio Rust Preview** 快捷方式。旧版仍可能提示 2.2.5，已有 Rust 安装时助手会跳过安装。
+- Electron 和 Rust 分别读取 `latest.yml` 与 `latest-rust.yml`。Alpha.8 仍为预发布版，2.2.4 仍可独立下载。
+
 ## [v3.0.0-alpha.8](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8) — Rust/Tauri Windows 预发布版
 
 - 退出全屏后恢复工作区布局，保留窗口缩放，修正系统边框占用内容区的问题。托盘左键可恢复播放器。
