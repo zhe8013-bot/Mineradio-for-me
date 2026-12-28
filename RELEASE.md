@@ -1,3 +1,30 @@
+# Mineradio 2.2.6 升级助手与 Rust Alpha.9 预发布版
+
+[助手发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.6) · [预览版发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.9) · [原版升级测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52305266457) · [Rust 迁移测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52304521858)
+
+GitHub Latest 指向 2.2.6。Electron 的 `latest.yml` 对应助手，`latest-rust.yml` 对应 Alpha.9。Electron 播放器本身仍为 2.2.4。请保留两份独立更新清单。
+
+首次使用当前 Windows 用户的默认目录启动时，检测到旧版 Mineradio 后会询问是否导入。先从托盘退出旧版，选择“是”即可在本机自动复制。选择“否”将不再询问，选择“取消”下次再问。原版和原文件都会保留。
+
+- 网易云、QQ 音乐、酷狗和汽水的应用登录会话可在本机沿用，过期或失效时需要重新登录。不会读取浏览器的登录数据库，也不会上传旧版数据文件。
+- 合并内置歌单、本地曲库和听歌记录，恢复上次播放的曲目、队列和进度。云端歌单需要平台会话有效。
+- 导入 Wallpaper Engine 手动目录、选中项目、收藏、隐藏列表及自定义背景和首页视频。原音乐文件和壁纸项目仍需留在原路径。
+- 保留视觉存档、歌词、音量、音质、快捷键、输出设备、启动和关闭等偏好。已有新版数据优先，已有媒体库不会被覆盖，两个版本此后分别保存修改。
+
+| Windows x64 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [Mineradio-3.0.0-alpha.9-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.9/Mineradio-3.0.0-alpha.9-Setup.exe) | 6597020 | `e39981b45df8975e398506100427018df4afce6e8e2450a9da93cc89c0b09daf` |
+| [Mineradio-3.0.0-alpha.9-Windows-x64.zip](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.9/Mineradio-3.0.0-alpha.9-Windows-x64.zip) | 8490538 | `af442cd793d27983ffabda0886af43828abe7f4204a14676077e8e3994260a36` |
+| [Mineradio-2.2.6-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.6/Mineradio-2.2.6-Setup.exe) | 6678558 | `b710cd074c6ed36a9c30c80bb38d514d540e002f23051269c189f4d748353b3e` |
+
+不迁移 Spotify、旧 OAuth 令牌或只存在于网页登录窗口的会话。自定义用户数据目录不触发自动导入。测试使用模拟账号和本地样本，无法保证第三方平台继续接受原会话。真实 Wallpaper Engine、跨屏、音频设备及管理员内存清理仍需实机验证。
+
+建议的仓库简介如下。
+
+> 基于 XxHuberrr 原作的 Mineradio 个人维护版。Windows 升级助手 2.2.6 可选装 Rust Alpha.9 预发布版，支持本机导入原版登录会话、歌单、播放记录、壁纸与设置，保留旧版数据。
+
+---
+
 # Mineradio 2.2.5 · Rust Alpha.8 可选升级助手
 
 [发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.5) · [Windows 验证](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52301204730) · [升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.5/Mineradio-2.2.5-Setup.exe)

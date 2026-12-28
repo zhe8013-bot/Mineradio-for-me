@@ -10,15 +10,18 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器，保留原作的搜�
 
 ## 当前版本
 
-### [2.2.5 · 可选升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.5)
+### [Rust Alpha.9 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.9) 与 [升级助手 2.2.6](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.6)
 
-本仓库的 Electron 2.2.3 和 2.2.4 安装版可在联网启动时发现 2.2.5。点击更新入口下载，选择“重启并安装”后，旧版会退出。助手会询问是否安装 Rust Alpha.8 预发布版。选择“否”可取消，再用原快捷方式打开旧版。
+本仓库的 Electron 2.2.3、2.2.4 安装版可在联网启动后下载 2.2.6，选择“重启并安装”，确认并行安装 Rust Alpha.9。已安装 Rust 的用户请直接用 Rust 更新入口。后续从 **Mineradio Rust Preview** 启动，旧版仍可能提示升级。
 
-确认后，助手会并行安装并启动预览版，保留原播放器、快捷方式和数据。账号、歌单与设置不会自动复制。后续请使用 **Mineradio Rust Preview** 快捷方式。旧版仍可能提示 2.2.5，已有 Rust 安装时助手会跳过安装。
+首次使用当前 Windows 用户的默认目录启动时，检测到旧版 Mineradio 后会询问是否导入。先从托盘退出旧版，选择“是”即可在本机自动复制。选择“否”将不再询问，选择“取消”下次再问。原版和原文件都会保留。
 
-### [3.0.0-alpha.8 · Rust/Tauri 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8)
+- 网易云、QQ 音乐、酷狗和汽水的应用登录会话可在本机沿用，过期或失效时需要重新登录。不会读取浏览器的登录数据库，也不会上传旧版数据文件。
+- 合并内置歌单、本地曲库和听歌记录，恢复上次播放的曲目、队列和进度。云端歌单需要平台会话有效。
+- 导入 Wallpaper Engine 手动目录、选中项目、收藏、隐藏列表及自定义背景和首页视频。原音乐文件和壁纸项目仍需留在原路径。
+- 保留视觉存档、歌词、音量、音质、快捷键、输出设备、启动和关闭等偏好。已有新版数据优先，已有媒体库不会被覆盖，两个版本此后分别保存修改。
 
-改进退出全屏后的窗口边框和四角裁剪、Wallpaper Engine 场景接入与本地曲库。使用 WebView2，无需 Node.js。Windows 自动检查和实际设备上的验证范围见[功能对照记录](./docs/RUST_PARITY.md)。
+不迁移 Spotify、旧 OAuth 令牌或只存在于网页登录窗口的会话。自定义用户数据目录不触发自动导入。测试使用模拟账号和本地样本，无法保证第三方平台继续接受原会话。真实 Wallpaper Engine、跨屏、音频设备及管理员内存清理仍需实机验证。
 
 ### 2.2.4 · Electron 正式版
 
@@ -36,9 +39,7 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器，保留原作的搜�
 
 ## 下载与安装
 
-**旧版升级**可直接用应用内更新，或手动[下载 2.2.5 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.5/Mineradio-2.2.5-Setup.exe)。新用户可按下方说明选择播放器版本。
-
-**Rust 预发布版**（Windows 10/11 x64）可下载 [Alpha.8 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.8/Mineradio-3.0.0-alpha.8-Setup.exe) 或 [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.8/Mineradio-3.0.0-alpha.8-Windows-x64.zip)，详见[校验值与已知限制](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.8)。先从托盘退出旧版并备份 `%APPDATA%\Mineradio-Rust-Trial`。安装后用 Mineradio Rust Preview 快捷方式启动。旧 Rust 测试版通过独立清单检查更新，同版本号的本地包需手动更新。
+**Windows 10/11 x64** 旧版用户可下载 [2.2.6 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.6/Mineradio-2.2.6-Setup.exe)。直接安装 Rust 预览版可选 [Alpha.9 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.9/Mineradio-3.0.0-alpha.9-Setup.exe) 或 [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.9/Mineradio-3.0.0-alpha.9-Windows-x64.zip)。需要 WebView2 Runtime，无需 Node.js。请先备份两个版本的用户数据，详见[导入说明](./docs/RUST_WINDOWS_TRIAL.md)。
 
 **Electron 正式版**
 
