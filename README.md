@@ -1,97 +1,94 @@
-# Mineradio · 个人二创维护版
+# Mineradio · Windows 沉浸式音乐播放器
 
-基于 [XxHuberrr 的 Mineradio 原项目](https://github.com/XxHuberrr/Mineradio-paused) 进行个人修改与维护。**原作作者和主要开发者为 XxHuberrr**，原作设计、版权、社区贡献与致谢均予以保留；本仓库由 [zhe8013-bot](https://github.com/zhe8013-bot) 维护个人二创版本。
+Mineradio 把本地曲库和网易云音乐、QQ 音乐、酷狗音乐、汽水音乐放在同一个播放器里。工作时，可以把主窗口收进托盘，只留下桌面歌词。想专心听一张专辑时，切到全屏，用封面、视频或 Wallpaper Engine 壁纸做背景，看歌词逐字高亮、粒子随节拍起伏。
 
-原作者已宣布原项目长期停更。本仓库以原作 `2.2.0` 为基础，按个人使用需要进行修复，不承诺固定更新周期。原作者提交历史已保留，GitHub 贡献者统计由真实提交记录生成。
+[选择版本与下载](#选择版本与下载) · [从旧版迁移](#从旧版迁移) · [更新记录](./CHANGELOG.md) · [隐私说明](./PRIVACY.md)
 
 ![Mineradio 暗场启动页](./docs/assets/readme/cinema-beat-smoke.png)
 
-Mineradio 是一款 Windows 桌面沉浸式音乐播放器，保留原作的搜索播放、歌词舞台、粒子视觉、3D 歌单架与完整桌面模式。
+**原作与维护**　[XxHuberrr](https://github.com/XxHuberrr) 是 Mineradio 的原作者和主要开发者。[原项目](https://github.com/XxHuberrr/Mineradio-paused) 宣布长期停更后，[zhe8013-bot](https://github.com/zhe8013-bot) 基于原作 `2.2.0` 继续个人维护，保留原作设计、提交历史、版权与社区致谢。更新按个人使用需要安排。
 
-## 当前版本
+## 用 Mineradio 听歌
 
-### [Rust Alpha.10 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.10) 与 [升级助手 2.2.7](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.7)
+**第一次使用**，先在顶部搜索一首歌，或把本地音乐拖进窗口。播放后，点右上角的 **DIY** 展开更多音源、音质和歌词选项。再点右侧的 **视觉控制台** 调整背景和动效，随时可以切回简约模式。
 
-修复透明背景下启动时出现 Windows 标题栏、两套窗口按钮和亮边的问题。主窗口在首次显示前就启用无边框处理，保留拖动缩放和窗口圆角。
+### 选歌与续播
 
-本仓库的 Electron 2.2.3、2.2.4 安装版可在联网启动后下载 2.2.7，选择“重启并安装”，确认并行安装 Rust Alpha.10。已安装 Rust 的用户请直接用 Rust 更新入口。后续从 **Mineradio Rust Preview** 启动，旧版仍可能提示升级。
+- **从首页接着听。** “继续听”可以回到上次的曲目和进度。也可以查看最近播放、今日听歌时长、常听歌手和下一首，或从每日推荐中挑一首新歌。
+- **整理自己的曲库。** 把本地音乐拖入播放器，读取配套歌词，给歌曲添加或裁剪封面。搜索时可切换音乐来源。不同平台提供的歌单、推荐、播客和可用音质有所区别。
+- **在播放画面里换歌。** 右键唤出 3D 歌单架，翻看封面卡片、打开歌单详情或浏览播放队列。歌单架可以常驻，也可以在不用时隐藏。
 
-首次使用当前 Windows 用户的默认目录启动时，检测到旧版 Mineradio 后会询问是否导入。先从托盘退出旧版，选择“是”即可在本机自动复制。选择“否”将不再询问，选择“取消”下次再问。原版和原文件都会保留。
+### 歌词与音乐可视化
 
-- 网易云、QQ 音乐、酷狗和汽水的应用登录会话可在本机沿用，过期或失效时需要重新登录。不会读取浏览器的登录数据库，也不会上传旧版数据文件。
-- 合并内置歌单、本地曲库和听歌记录，恢复上次播放的曲目、队列和进度。云端歌单需要平台会话有效。
-- 导入 Wallpaper Engine 手动目录、选中项目、收藏、隐藏列表及自定义背景和首页视频。原音乐文件和壁纸项目仍需留在原路径。
-- 保留视觉存档、歌词、音量、音质、快捷键、输出设备、启动和关闭等偏好。已有新版数据优先，已有媒体库不会被覆盖，两个版本此后分别保存修改。
+- **歌词舞台。** 调整字体、位置、颜色和跟唱高亮。遇到歌词不同步，可以按歌曲校准时间偏移，也可以导入自己的歌词。逐字高亮效果取决于歌词时间信息。
+- **节拍与镜头。** 本地节奏分析为粒子、光效和镜头运动提供节拍信息。可以从内置视觉预设开始，在视觉控制台调节效果，再保存成自己的存档。长播客和 DJ 曲目也有专门的视觉模式。
+- **桌面歌词。** 播放器退到后台后，歌词可以单独显示在桌面上。调整好位置后锁定歌词窗口，减少对其他应用操作的干扰。
 
-不迁移 Spotify、旧 OAuth 令牌或只存在于网页登录窗口的会话。自定义用户数据目录不触发自动导入。测试使用模拟账号和本地样本，无法保证第三方平台继续接受原会话。真实 Wallpaper Engine、跨屏、音频设备及管理员内存清理仍需实机验证。
+### 背景与桌面
 
-### 2.2.4 · Electron 正式版
+可以直接用专辑封面、图片或本地 MP4 做背景，也可以导入 Wallpaper Engine 项目，收藏常用壁纸，调整画面位置、缩放和透明度。只用本地图片或视频时，无需安装 Wallpaper Engine。
 
-**2.2.4 · 汽水扫码放大与真实自动更新**，基于原作 2.2.0 的个人二创维护版。
+部分 Scene 项目需要本机安装的 Wallpaper Engine 才能完整呈现。Rust 预览版会尝试识别 Steam 库和引擎位置，也支持手动选取。内置渲染器对部分项目只能显示预览。**完整桌面模式仍属试验功能**，可在桌面上保留播放控件、主页和歌单。多屏、不同缩放比例及桌面图标交互的表现可能因环境而异。
 
-- 汽水音乐登录二维码在专用登录面板中放大为 `280×280`；已用 Android 17 手机和汽水音乐 21.7.0 真机验证扫码、确认和网页会话建立。
-- 汽水音乐与抖音二维码仍可一键切换，两枚二维码共用同一登录会话。
-- 从 2.2.3 起，Windows 安装版支持在应用内下载完整更新、显示进度，并在 SHA-512 校验通过后点击“重启并安装”。
-- 下载失败会尝试其他已配置线路，仍失败可重试或手动下载；下载期间可继续使用播放器，普通退出不会自动安装。
-- 2.2.1 / 2.2.2 需先手动安装一次完整包；2.2.3 及更高版本可在应用内更新。
+## 选择版本与下载
 
-2.2.2 的壁纸启动与适配优化继续保留。内置引擎是兼容实现，不能保证所有项目与官方效果完全一致；测试方法与限制见 [2.2.2 改进与验收说明](./docs/WALLPAPER_IMPROVEMENTS_2.2.2.md)。
+适用于 **Windows 10 / 11 x64**。GitHub 标为 **Latest** 的 2.2.7 是给旧版用户准备的升级助手。首次安装请直接选择下面两款播放器之一。
 
-完整变更见 [更新记录](./CHANGELOG.md)。
+| 你的使用场景 | 下载 | 使用说明 |
+| --- | --- | --- |
+| 首次使用，希望安装正式版 | [Electron 2.2.4 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.4/Mineradio-2.2.4-Setup.exe) | 使用原有桌面架构，含汽水扫码登录面板和应用内更新 |
+| 想体验 Rust 桌面版 | [Alpha.10 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Setup.exe) · [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Windows-x64.zip) | 预发布版，需要 Microsoft Edge WebView2 Runtime，无需 Node.js。便携包请完整解压后运行 `Mineradio.exe` |
+| 已安装本仓库的 Electron 2.2.3 或 2.2.4 | [2.2.7 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.7/Mineradio-2.2.7-Setup.exe) | 也可在旧版内更新。确认后并行安装 Rust 版，保留旧程序、快捷方式和数据 |
 
-## 下载与安装
+**已安装 Rust 版**可从 **Mineradio Rust Preview** 直接检查更新。Alpha.10 修复启动时透明背景下出现双标题栏、重复窗口按钮和亮边的问题。[Windows 自动化测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/52307517901) 使用纯色背景检查窗口边缘，尚未覆盖真实 Wallpaper Engine 场景。预览版仍有部分功能与 Electron 版不同，详见[功能对照](./docs/RUST_PARITY.md)和[预览版使用说明](./docs/RUST_WINDOWS_TRIAL.md)。
 
-**Windows 10/11 x64** 旧版用户可下载 [2.2.7 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.7/Mineradio-2.2.7-Setup.exe)。直接安装 Rust 预览版可选 [Alpha.10 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Setup.exe) 或 [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Windows-x64.zip)。需要 WebView2 Runtime，无需 Node.js。请先备份两个版本的用户数据，详见[导入说明](./docs/RUST_WINDOWS_TRIAL.md)。
+**安全提示**　安装包未签名，Windows SmartScreen 可能提示风险。请从本仓库的 [GitHub Releases](https://github.com/zhe8013-bot/Mineradio-for-me/releases) 下载，按对应版本的 `SHA256SUMS.txt` 核对文件。若安全软件明确报告高危威胁，请停止安装并反馈。原项目 `v1.0.10` 及更早的安装包不建议继续使用或传播。
 
-**Electron 正式版**
+## 从旧版迁移
 
-从本仓库的 [Mineradio 2.2.4 发布页](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.4) 下载并运行 `Mineradio-2.2.4-Setup.exe`，适用于 Windows x64。发布页同时提供版本说明、源码、`latest.yml` 和 `SHA256SUMS.txt` 校验文件。
+1. 从托盘退出旧版，建议先备份 `%APPDATA%\Mineradio`。如果已经用过 Rust 预览版，也请备份 `%APPDATA%\Mineradio-Rust-Trial`。便携版和安装版默认共用这份 Rust 配置。
+2. 启动 **Mineradio Rust Preview**。首次在同一 Windows 用户的默认目录检测到旧版数据时，选择 **“是”** 在本机自动导入。选择“取消”会在下次启动时再问，选择“否”将不再询问。自定义 `MINERADIO_USER_DATA_DIR` 时不会自动导入。
+3. 从首页检查“继续听”、音乐库和背景。旧版文件会保留，已有 Rust 设置和自定义媒体库优先。之后两版分别保存修改，退出账号也需分别操作。
 
-本版本为基于原作的个人二创维护版。原作者网盘与历史安装包不作为本维护版的下载入口。`latest.yml` 是兼容更新检测的版本说明文件，不是安装包。
+| 可以带过来的内容 | 需要注意 |
+| --- | --- |
+| 四个平台在应用中保存的有效登录会话 | 失效会话需重新登录。云端歌单由平台重新获取。Spotify、旧 OAuth 令牌和仅保存在网页登录窗口中的会话不迁移 |
+| 内置歌单、本地曲库、播放队列、进度与听歌记录 | 本地音乐仍从原路径读取，请保留源文件 |
+| 自定义背景、首页视频、Wallpaper Engine 目录、选择、收藏与隐藏列表 | 原壁纸项目仍需保留在原路径 |
+| 视觉存档、歌词、音量、音质、快捷键、输出设备与启动偏好 | 输出设备和显示效果取决于本机环境 |
 
-已安装旧版本的用户可运行完整安装包进行更新。原作者旧版的更新来源不会自动切换到本仓库，首次使用本维护版需手动下载安装包。
+### 应用内更新
 
-> 原项目提示：`v1.0.10` 及更早旧安装包不再建议继续安装或传播。
+联网启动后，可在右上角查看新版本说明。点击“下载更新”后，应用下载完整安装包并校验 SHA-512。完成后点击“重启并安装”。普通退出不会触发安装。Electron 和 Rust 分别读取 `latest.yml` 和 `latest-rust.yml`，这两个文件只供程序检查版本。
 
-## 下载或安装提示风险
+原作者发行的版本不会自动切换到本仓库。本维护版的 2.2.1 和 2.2.2 用户也需先手动下载安装包。发布文件、校验值和升级测试见[发布说明](./RELEASE.md)。
 
-本安装包未进行代码签名，浏览器或 Windows SmartScreen 可能提示风险。请确认文件来自本仓库发布页，并可使用发布页的 SHA-256 校验文件核对完整性。如果安全软件明确报出木马或高危威胁，请停止安装并在本仓库反馈。
+## 平台与隐私
 
-## 核心特性
+Mineradio 由个人独立维护，与各音乐平台无官方隶属关系。平台接入用于个人学习和使用自有账号播放。播放权限、试听长度、音质和会员权益由平台决定。请遵守各平台的用户协议与版权规则。项目不提供绕过付费或会员限制、破解音质或重新分发音乐的功能。
 
-- 首页包含每日推荐、平台推荐、继续听、听歌画像和我的歌单入口
-- 完整桌面模式保留播放器、主页、歌单和桌面交互
-- 支持本地 MP4 与 Wallpaper Engine 视觉内容
-- 播放后切换到 Emily / 默认播放态视觉，歌词舞台与粒子舞台同步工作
-- 基于节奏的电影镜头视觉系统
-- 面向长播客和 DJ 曲目的专属视觉模式
-- 歌词舞台、自定义歌词、歌词位置与视觉控制
-- 自定义专辑封面上传与裁剪
-- 右键唤起 3D 歌单架，支持歌单队列浏览
-- 网易云音乐账号、搜索、歌单、播客等体验接入
-- QQ 音乐搜索、登录态与音源补充接入
-- GitHub Releases 更新检测与下载入口
-- 首次启动内置「默认测试」视觉用户存档，软件内默认视觉参数与该存档一致
+登录会话、播放记录、自定义封面和歌词等保存在本机。旧版导入在本机完成。登录、搜索和播放在线内容会访问对应平台，检查更新会访问 GitHub。反馈问题时请勿上传账号文件、Cookie、登录二维码或完整用户目录。详见[隐私与用户数据说明](./PRIVACY.md)。
 
-## 开发运行
+## 技术架构与开发
 
-```bash
-npm install
+两个桌面版本共用 [public](./public) 下的网页界面和 WebGL 视觉效果。Rust 预览版使用 [Tauri](./src-tauri) 管理窗口和桌面交互，通过 WebView2 显示界面。[Rust 工作区](./crates) 分别处理本地服务、音频与节奏分析、平台接入和 Windows 原生功能。Electron 版由 [desktop/main.js](./desktop/main.js) 启动 [server.js](./server.js) 提供的本地服务。
+
+在仓库根目录运行以下命令。开发 Rust 桌面版需要 Rust 稳定工具链、Windows C++ 构建工具和 WebView2。Windows 打包步骤见 [GitHub Actions 工作流](./.github/workflows/rust-windows-trial.yml)。
+
+```powershell
+cargo test --workspace --locked
+cargo run --locked -p mineradio-desktop --features tauri-desktop
+```
+
+开发 Electron 版需要 Node.js 和 npm。Windows 安装包默认输出到 `dist/`。
+
+```powershell
+npm ci
 npm start
 npm run build:win
 ```
 
-桌面版入口由 Electron 主进程加载本地服务，Windows NSIS 安装包输出至 `dist/`。发布约定见 [发布说明](./RELEASE.md)。
-
-## 更新机制
-
-本维护版从 `zhe8013-bot/Mineradio-for-me` 的 GitHub Releases 检测新版本。远端版本高于本地版本时，右上角显示更新入口，可点击查看发布说明。
-
-2.2.3 起，Windows 正式安装版点击“下载更新”会在应用内下载完整安装包并校验官方发布的 SHA-512；完成后点击“重启并安装”，保存当前状态、退出播放器、安装并重新启动。不会在用户未点击下载时自动下载，也不会在普通退出时自动安装。版本与校验信息仅从官方 HTTPS 发布地址获取，安装包可通过现有加速线路下载并回退直连；无法连接官方或下载失败时可重试或手动下载，不应用资源补丁。
-
-已实测从 2.2.3 在应用内完成 2.2.4 的检测、下载、SHA-512 校验、安装和重启。2.2.1 / 2.2.2 首次升级到 2.2.4 仍需手动安装；从 2.2.3 起，后续正式版本可在应用内下载和安装。源码开发模式和浏览器访问保留手动下载入口。
-
-本地验证可通过 `MINERADIO_UPDATE_MANIFEST` 指向本地 manifest JSON 或 HTTP 地址模拟线上 Release。
+开发时可用 `MINERADIO_UPDATE_MANIFEST` 为 Electron 指定本地更新清单或 HTTP 地址，详见[应用内更新说明](./docs/IN_APP_UPDATE_2.2.3.md)。
 
 ## 支持原作者
 
@@ -100,18 +97,6 @@ npm run build:win
 [查看原作者支持页](./docs/SUPPORT.md)
 
 ![Mineradio 原作者支持渠道](./docs/assets/support/mineradio-author-support-poster.png)
-
-## 第三方音乐平台说明
-
-Mineradio 不是网易云音乐、QQ 音乐或腾讯音乐娱乐集团的官方客户端，也不隶属于任何音乐平台。
-
-项目中的第三方平台接入仅用于个人学习、本地客户端体验和用户自有账号的播放辅助。请遵守对应平台的用户协议、版权规则和会员权益规则。项目不会提供绕过付费、绕过会员、破解音质或重新分发音乐内容的能力。
-
-## 用户数据与隐私
-
-登录 Cookie、搜索历史、自定义封面、自定义歌词、节奏分析缓存等数据只应保存在本机用户数据目录或浏览器本地存储中，不应提交到仓库。
-
-更多说明见 [PRIVACY.md](./PRIVACY.md)。
 
 ## 致谢
 

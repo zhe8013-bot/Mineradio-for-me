@@ -12,9 +12,9 @@
 | [Mineradio-3.0.0-alpha.10-Windows-x64.zip](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Windows-x64.zip) | 8491680 | `33e23b104b46e8d4bff9d4fbaaf781b5cdf315a78cee77f51e9501b5dfa048a5` |
 | [Mineradio-2.2.7-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.7/Mineradio-2.2.7-Setup.exe) | 6679809 | `008d9adc1677e7dce2837c71ded40c57ea6cbe0790d521b462a92b883f98d84e` |
 
-建议的仓库简介如下。
+## 项目简介
 
-> 基于 XxHuberrr 原作的 Mineradio 个人维护版。Rust Alpha.10 修复透明窗口启动时的双标题栏和亮边，2.2.7 升级助手保留原版并支持本机导入。
+Mineradio 是一款 Windows 沉浸式音乐播放器，支持本地曲库、网易云音乐、QQ 音乐、酷狗音乐和汽水音乐。你可以在 3D 歌单架上选歌，让歌词、粒子和镜头随音乐变化，也可以用本地视频或 Wallpaper Engine 壁纸做背景。基于 XxHuberrr 原作的个人维护版，提供 Electron 正式版和 Rust/Tauri 预览版，支持应用内更新与旧版数据导入。
 
 ---
 
