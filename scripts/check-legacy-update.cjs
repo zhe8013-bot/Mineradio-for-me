@@ -15,13 +15,13 @@ const { AppUpdater } = require('../desktop/app-updater');
 const root = process.argv[2] || 'release';
 const repo = 'zhe8013-bot/Mineradio-for-me';
 const manifest = fs.readFileSync(path.join(root, 'latest.yml'));
-const name = 'Mineradio-2.2.6-Setup.exe';
+const name = 'Mineradio-2.2.7-Setup.exe';
 const setup = fs.readFileSync(path.join(root, name));
 const release = process.argv[3] ? JSON.parse(fs.readFileSync(process.argv[3])) : {
-  tag_name: 'v2.2.6', html_url: 'https://github.com/' + repo + '/releases/tag/v2.2.6',
-  body: fs.readFileSync('docs/update/bridge-2.2.6.md', 'utf8'),
+  tag_name: 'v2.2.7', html_url: 'https://github.com/' + repo + '/releases/tag/v2.2.7',
+  body: fs.readFileSync('docs/update/bridge-2.2.7.md', 'utf8'),
 };
-assert.equal(release.tag_name, 'v2.2.6');
+assert.equal(release.tag_name, 'v2.2.7');
 const source = fs.readFileSync('server.js', 'utf8');
 const code = source.slice(source.indexOf('function buildMirrorUrl('),source.indexOf('function readRequestBody('));
 const config = { ...require('../package.json').mineradio.update, configured: true, mirrors: [] };
@@ -39,8 +39,8 @@ async function check(version, port) {
       }
     });
     assert.equal(state.updateAvailable, true);
-    assert.equal(state.latestVersion, '2.2.6');
-    if (!fallback) assert.match(state.release.summary, /Alpha\.9 预发布版/);
+    assert.equal(state.latestVersion, '2.2.7');
+    if (!fallback) assert.match(state.release.summary, /Alpha\.10 预发布版/);
     assert.equal(state.release.htmlUrl, release.html_url);
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'mineradio-update-check-'));
@@ -63,11 +63,11 @@ async function check(version, port) {
     const controller = new AppUpdater({updater, config});
     const result = await controller.download();
     assert.equal(result.ok, true, result.error);
-    assert.equal(result.version, '2.2.6');
+    assert.equal(result.version, '2.2.7');
     assert.equal(result.status, 'ready');
     assert.ok(fs.readFileSync(updater.installerPath).equals(setup));
     assert.equal(controller.prepareInstall().ok, true);
-    console.log(version, '-> 2.2.6: API, YAML fallback and verified NSIS download ready');
+    console.log(version, '-> 2.2.7: API, YAML fallback and verified NSIS download ready');
   } finally {
     fs.rmSync(dir, {recursive:true,force:true});
   }
@@ -75,7 +75,7 @@ async function check(version, port) {
 const server = http.createServer((req,res) => {
   const route = req.url.split('?')[0];
   const data = route === '/' + repo + '/releases/latest/download/latest.yml' ? manifest :
-    route === '/' + repo + '/releases/download/v2.2.6/' + name ? setup : null;
+    route === '/' + repo + '/releases/download/v2.2.7/' + name ? setup : null;
   if (!data) { res.writeHead(404); res.end(); return; }
   res.setHeader('Content-Length', data.length);
   res.end(data);
