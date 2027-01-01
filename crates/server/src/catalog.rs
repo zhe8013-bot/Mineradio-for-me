@@ -605,17 +605,52 @@ async fn account(
     ))
 }
 
+fn comment_input(body: &Value, q: &Params) -> Result<(String, String), Failure> {
+    let mut id = text(&body["id"]);
+    if id.trim().is_empty() {
+        id = param(q, &["id"])?.to_owned();
+    }
+    let content = ["content", "text"]
+        .iter()
+        .filter_map(|k| body[*k].as_str())
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .ok_or(INVALID)?;
+    Ok((id, content.to_owned()))
+}
+
+#[test]
+fn comment_accepts_renderer_and_legacy_fields() {
+    let q = Params::from([("id".into(), "123".into())]);
+    assert_eq!(
+        comment_input(&json!({"text":" sample "}), &q).unwrap(),
+        ("123".into(), "sample".into())
+    );
+    assert_eq!(
+        comment_input(&json!({"id":456,"content":"ok"}), &q).unwrap(),
+        ("456".into(), "ok".into())
+    );
+}
+
 async fn change(
     State(state): State<Arc<ServerState>>,
     OriginalUri(uri): OriginalUri,
+    Query(q): Query<Params>,
     Json(body): Json<Value>,
 ) -> Api {
     let ne = &state.netease;
     if !ne.has_login_cookie() {
         return Err(LOGIN);
     }
-    let id = text(first(&body, &["/id", "/albumId", "/playlistId", "/ids"]));
     let path = uri.path();
+    let (id, content) = if path == "/api/song/comments" {
+        comment_input(&body, &q)?
+    } else {
+        (
+            text(first(&body, &["/id", "/albumId", "/playlistId", "/ids"])),
+            String::new(),
+        )
+    };
     if path != "/api/playlist/create" && path != "/api/playlist/add-song" {
         numeric(&id)?;
     }
@@ -662,17 +697,10 @@ async fn change(
                 json!({"pid":pid,"op":"add","trackIds":json!(ids).to_string(),"imme":"true"}),
             )
         }
-        "/api/song/comments" => {
-            let content = body["content"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or(INVALID)?;
-            (
-                "/api/resource/comments/add",
-                json!({"threadId":format!("R_SO_4_{id}"),"content":content}),
-            )
-        }
+        "/api/song/comments" => (
+            "/api/resource/comments/add",
+            json!({"threadId":format!("R_SO_4_{id}"),"content":content}),
+        ),
         _ => {
             numeric(&cid)?;
             (

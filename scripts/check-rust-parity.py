@@ -138,7 +138,8 @@ def check_pair(case, expected, old, new):
     # Preserve deliberate differences in validation and upstream error reporting.
     if case.startswith("+qishui/"):
         assert left["success"] is False and left["error"].startswith("Missing Qishui")
-        assert (status, right) == (401, {"loggedIn": False, "error": "LOGIN_REQUIRED"})
+        assert (status, right) == (401, {"loggedIn": False, "provider": "qishui", "success": False,
+                                        "error": "QISHUI_COOKIE_REQUIRED"})
         return
     if case == "search":
         assert status == 200 and left["songs"] == right["songs"] == [] and right["hasMore"] is False
@@ -190,7 +191,10 @@ def check_remaining_routes(old, new, samples):
         for case in group.split():
             check_pair(case, expected, old, new)
     print(len(exercised) + len(extra), "distinct paths with paired requests")
-    for case in ("qq/search?offset=8&limit=100", "kugou/search?offset=4&limit=1", "weather/radio?city=Paris"):
+    for case in ("qq/search?offset=8&limit=100", "kugou/search?offset=4&limit=1", "weather/radio?city=Paris",
+                 "weather/radio?city=Paris&lat=48&lon=2&timezone=Europe%2FParis", "qq/playlist/tracks?id=42",
+                 "qq/playlist/tracks?disstid=42", "kugou/playlist/tracks?id=42", "podcast/search?keywords=%20",
+                 "qishui/search?keywords=%20", "qishui/playlist/tracks?id=qishui-feed"):
         check_pair(case, 200, old, new)
     with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -236,6 +240,35 @@ def contract(case, result):
     return status, body
 
 
+def check_methods(old, new):
+    for case in ("logout", "qq/logout", "kugou/logout", "qishui/logout", "+update/download", "+update/patch"):
+        left, right = request(old, case, {}), request(new, case, {})
+        assert contract("+" + case.lstrip("+"), left) == contract("+" + case.lstrip("+"), right), case
+    for case in ("+song/comments?id=123", "+cuefield/feedback", "+kugou/playlist/add-song", "+kugou/song/like"):
+        data = {"content": "fixture", "playlistId": "42", "song": {"hash": "abc"}}
+        left, right = request(old, case, data), request(new, case, data)
+        assert left == right and left[0] == (400 if case == "+cuefield/feedback" else 401), case
+    for case in ("+qishui/song/comments?id=123", "+qishui/playlist/add-song", "+qishui/album/collect",
+                 "+qishui/playlist/collect", "+qishui/song/like"):
+        data = {"content": "fixture", "playlistId": "42", "albumId": "32", "song": {"trackId": "123"}}
+        code, left = request(old, case, data)
+        status, right = request(new, case, data)
+        assert code == (401 if case.endswith("/like") else 500) and status == 401, case
+        assert left["error"] == right["error"] == "QISHUI_COOKIE_REQUIRED" and right["success"] is False
+    pair = {"fromKey": "mr:a", "toKey": "mr:b"}
+    assert request(old, "+cuefield/transition", pair) == (400, {"ok": False, "error": "BEATMAP_CACHE_MISS"})
+    # The Rust player uses these flags to retry from memory when disk caching is disabled.
+    assert request(new, "+cuefield/transition", pair) == (200, {
+        "ok": False, "error": "CUEFIELD_CACHE_MISS", "needFromMap": True, "needToMap": True})
+    for port in (old, new):
+        status, data = request(port, "+cuefield/feedback", {"pair": pair, "rating": 2})
+        assert status == 200 and data["ok"] and data["record"]["rating"] == 2
+        assert pair.items() <= data["record"]["pair"].items()
+        status, data = request(port, "cuefield/feedback", {})
+        assert status == 200 and data["stats"]["total"] == data["stats"]["ratingCounts"]["2"] == 1
+    print("Alternate methods, anonymous writes and Cuefield feedback round-trip OK")
+
+
 def compare():
     missing = [r for r in ROUTES - PORTS if not r.startswith('/api/spotify/')]
     assert not missing and '/api/spotify/{*rest}' in PORTS, missing
@@ -262,6 +295,7 @@ def compare():
             print(same, "identical responses,", len(samples)-len(failures), "matching contracts out of", len(samples))
             if failures:
                 raise AssertionError(failures)
+            check_methods(old, new)
             subprocess.run(["node", str(ROOT / "scripts/check-cuefield-contract.js"), str(new)], check=True)
 
 

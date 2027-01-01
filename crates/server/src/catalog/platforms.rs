@@ -213,7 +213,18 @@ async fn qq(
 ) -> Api {
     let (limit, offset) = page(&q);
     let uin = s.qq.extract_uin();
-    let id = || param(&q, &["mid", "albumMid", "singerMid", "id"]);
+    let id = || {
+        param(
+            &q,
+            match uri.path() {
+                "/api/qq/album/detail" => &["mid", "albummid", "albumMid", "id"],
+                "/api/qq/artist/detail" => &["mid", "singermid", "singerMid", "id"],
+                "/api/qq/playlist/tracks" => &["id", "disstid"],
+                "/api/qq/lyric" => &["mid", "songmid", "id", "qqId"],
+                _ => &["mid", "id"],
+            },
+        )
+    };
     let get = |path: &str| {
         s.http
             .client
@@ -238,18 +249,27 @@ async fn qq(
         "/api/qq/lyric" if id().is_err() => Err(bad_request(
             json!({"provider":"qq","error":"Missing QQ song mid or id","lyric":""}),
         )),
-        "/api/qq/song/comments" if param(&q, &["id", "qqId", "songId", "mid"]).is_err() => Ok(
-            Json(json!({"provider":"qq","error":"Missing QQ song id","comments":[]})),
-        ),
+        "/api/qq/song/comments"
+            if param(&q, &["id", "qqId", "songId", "mid", "songmid"]).is_err() =>
+        {
+            Ok(Json(
+                json!({"provider":"qq","error":"Missing QQ song id","comments":[]}),
+            ))
+        }
         "/api/qq/song/url" if id().is_err() => Ok(Json(
             json!({"provider":"qq","url":"","error":"MISSING_MID","message":"Missing QQ song mid"}),
         )),
-        "/api/qq/playlist/tracks" if uin.is_empty() && id().is_err() => {
+        "/api/qq/playlist/tracks" if uin.is_empty() => {
             Ok(Json(json!({"loggedIn":false,"provider":"qq","tracks":[]})))
         }
         "/api/qq/lyric" => {
+            let field = if param(&q, &["mid", "songmid"]).is_ok() {
+                "songmid"
+            } else {
+                "musicid"
+            };
             let v: Value = get("lyric/fcgi-bin/fcg_query_lyric_new.fcg")
-                .query(&[("songmid", id()?), ("nobase64", "1"), ("songtype", "0")])
+                .query(&[(field, id()?), ("nobase64", "1"), ("songtype", "0")])
                 .send()
                 .await?
                 .error_for_status()?
@@ -305,7 +325,7 @@ async fn qq(
             let topid = match param(&q, &["id", "qqId", "songId"]).and_then(numeric) {
                 Ok(id) => id,
                 Err(_) => {
-                    let mid = param(&q, &["mid"])?;
+                    let mid = param(&q, &["mid", "songmid"])?;
                     let v =
                         s.qq.musicu_post(json!({"songinfo":{
                         "module":"music.pf_song_detail_svr","method":"get_song_detail_yqq",
@@ -593,6 +613,43 @@ async fn qishui(
         )),
     }
 }
+fn qishui_target(path: &str, body: &Value, q: &Params) -> Result<String, Failure> {
+    let fields: &[&str] = match path {
+        "/api/qishui/album/collect" => &["/id", "/albumId"],
+        "/api/qishui/playlist/collect" => &["/id", "/playlistId"],
+        _ => &[
+            "/song/providerSongId",
+            "/song/trackId",
+            "/song/id",
+            "/providerSongId",
+            "/trackId",
+            "/id",
+        ],
+    };
+    if let Some(id) = fields
+        .iter()
+        .filter_map(|key| body.pointer(key))
+        .map(text)
+        .find(|s| !s.trim().is_empty())
+    {
+        return Ok(id);
+    }
+    param(q, &["id", "trackId"]).map(str::to_owned)
+}
+
+#[test]
+fn qishui_playlist_id_is_never_the_track_id() {
+    let path = "/api/qishui/playlist/add-song";
+    let q = Params::new();
+    assert!(qishui_target(path, &json!({"playlistId":"42"}), &q).is_err());
+    let body = json!({"playlistId":"42","song":{"trackId":"123"}});
+    assert_eq!(qishui_target(path, &body, &q).unwrap(), "123");
+    assert_eq!(
+        qishui_target("/api/qishui/playlist/collect", &body, &q).unwrap(),
+        "42"
+    );
+}
+
 async fn qishui_write(
     State(s): State<Arc<ServerState>>,
     OriginalUri(uri): OriginalUri,
@@ -600,23 +657,12 @@ async fn qishui_write(
     Json(body): Json<Value>,
 ) -> Api {
     if !s.qishui.has_login_cookie() {
-        return Err(LOGIN);
+        return Err(Failure::Payload(
+            StatusCode::UNAUTHORIZED,
+            json!({"provider":"qishui","success":false,"loggedIn":false,"error":"QISHUI_COOKIE_REQUIRED"}),
+        ));
     }
-    let mut id = text(first(
-        &body,
-        &[
-            "/song/providerSongId",
-            "/song/trackId",
-            "/song/id",
-            "/id",
-            "/trackId",
-            "/albumId",
-            "/playlistId",
-        ],
-    ));
-    if id.is_empty() {
-        id = param(&q, &["id", "trackId"])?.to_string()
-    }
+    let id = qishui_target(uri.path(), &body, &q)?;
     let on = first(&body, &["/like", "/collected"]) != false;
     let (path, data) = match uri.path() {
         "/api/qishui/song/like" => (
@@ -939,7 +985,7 @@ async fn kugou(
             json!({"provider":"kugou","loggedIn":true,"playlists":kg_lists(&s).await?}),
         )),
         "/api/kugou/playlist/tracks" => {
-            let pid = kg_list_id(param(&q, &["listId", "id"])?)?;
+            let pid = kg_list_id(param(&q, &["listId", "id", "global_collection_id"])?)?;
             let page = kg_tracks(&s, pid, limit, offset).await?;
             Ok(Json(
                 json!({"provider":"kugou","tracks":page.tracks,"playlist":{"id":pid},"total":page.total,"hasMore":page.more,"nextOffset":page.next}),
