@@ -152,6 +152,34 @@ async function ensureCuefieldAutoMixBeatMap(song, key, context) {
   return true;
 }
 
+// The Rust server can use in-memory analysis when the beat cache drive is
+// unavailable. Send only the beat fields used by the planner, never the song.
+function cuefieldMemoryMap(key) {
+  var map = beatMapCache[key];
+  if (!map || map.partial || !(map.duration > 0)) return null;
+  var beats = [map.cameraBeats, map.beats, map.kicks].find(function (list) {
+    return Array.isArray(list) && list.length;
+  });
+  if (!beats || beats.length > 8192) return null;
+  return { duration: map.duration, gridStep: map.gridStep, cameraBeats: beats.map(packLocalBeatEvent) };
+}
+
+async function requestCuefieldTransition(body) {
+  function post() {
+    return apiJson('/api/cuefield/transition', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+  }
+  var result = await post();
+  if (!result || result.error !== 'CUEFIELD_CACHE_MISS') return result;
+  if (result.needFromMap) body.fromMap = cuefieldMemoryMap(body.fromKey);
+  if (result.needToMap) body.toMap = cuefieldMemoryMap(body.toKey);
+  if ((result.needFromMap && !body.fromMap) || (result.needToMap && !body.toMap)) return result;
+  return post();
+}
+
 function initCuefieldAutoMix() {
   if (cuefieldAutoMix || !window.CuefieldAutoMix || typeof window.CuefieldAutoMix.createCuefieldAutoMix !== 'function') return cuefieldAutoMix;
   cuefieldAutoMix = window.CuefieldAutoMix.createCuefieldAutoMix({
@@ -168,20 +196,16 @@ function initCuefieldAutoMix() {
         cuefieldLyricTextForSong(fromSong, true),
         cuefieldLyricTextForSong(toSong, false)
       ]);
-      return apiJson('/api/cuefield/transition', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fromKey: fromKey,
-          toKey: toKey,
-          fromLrc: lyricPair[0] || '',
-          toLrc: lyricPair[1] || '',
-          exitBias: 'late',
-          maxEntryTime: 32,
-          recentRecipes: cuefieldRecentRecipes.slice(-2),
-          minimumListenUntil: context && context.minimumListenUntil,
-          enableLiveEndCrossfadeFallback: true
-        })
+      return requestCuefieldTransition({
+        fromKey: fromKey,
+        toKey: toKey,
+        fromLrc: lyricPair[0] || '',
+        toLrc: lyricPair[1] || '',
+        exitBias: 'late',
+        maxEntryTime: 32,
+        recentRecipes: cuefieldRecentRecipes.slice(-2),
+        minimumListenUntil: context && context.minimumListenUntil,
+        enableLiveEndCrossfadeFallback: true
       });
     },
     prepareAudioUrl: cuefieldAutoMixAudioDescriptor
@@ -661,12 +685,19 @@ function cuefieldAnimateDeckVolume(deck, media, target, durationMs, curve, pendi
   durationMs = Math.max(0, Number(durationMs) || 0);
   target = Math.max(0, Math.min(1, Number(target) || 0));
   var graph = media && media.__mineradioPreparedAudioGraph;
-  var start = deck === 'A'
+  var initialGain = deck === 'A'
     ? (typeof currentAudioOutputGain === 'function' ? currentAudioOutputGain() : Number(targetVolume) || 0)
     : (graph && graph.gainNode ? Number(graph.gainNode.gain.value) || 0 : Number(media && media.volume) || 0);
+  // The timeline may have been prepared minutes ago. Interpolate the deck's
+  // fraction of master volume and apply the live volume, including mute.
+  var start = targetVolume > 0 ? Math.min(1, initialGain / targetVolume) : (deck === 'A' ? 1 : 0);
+  function writeLevel(level) {
+    var gain = level * targetVolume;
+    if (deck === 'A' && typeof writeAudioOutputGain === 'function') writeAudioOutputGain(gain);
+    else cuefieldWriteIncomingGain(media, gain);
+  }
   if (!durationMs) {
-    if (deck === 'A' && typeof writeAudioOutputGain === 'function') writeAudioOutputGain(target);
-    else cuefieldWriteIncomingGain(media, target);
+    writeLevel(target);
     return;
   }
   var startedAt = performance.now();
@@ -677,8 +708,7 @@ function cuefieldAnimateDeckVolume(deck, media, target, durationMs, curve, pendi
     var value = curve === 'equal-power-out'
       ? target + (start - target) * shaped
       : start + (target - start) * shaped;
-    if (deck === 'A' && typeof writeAudioOutputGain === 'function') writeAudioOutputGain(value);
-    else cuefieldWriteIncomingGain(media, value);
+    writeLevel(value);
     if (progress < 1) requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
@@ -760,7 +790,7 @@ function cuefieldApplyTimelineAction(action, pending, nextMedia, context) {
     return Promise.resolve(nextMedia.paused ? nextMedia.play() : true).then(function () { return true; }).catch(function () { return false; });
   }
   if (action.op === 'volume') {
-    cuefieldAnimateDeckVolume(action.deck, nextMedia, action.target, action.durationMs, action.curve, pending, context);
+    cuefieldAnimateDeckVolume(action.deck, nextMedia, action.value, action.durationMs, action.curve, pending, context);
     return Promise.resolve(true);
   }
   if (action.op === 'rate' && deckMedia) {

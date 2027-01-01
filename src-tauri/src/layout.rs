@@ -69,6 +69,49 @@ fn windowed([sw, sh]: [u32; 2], [aw, ah]: [u32; 2]) -> Placement {
     }
 }
 
+// Match Electron's logical lyric bounds, then add the monitor's physical origin.
+pub fn lyrics_bounds(
+    [x, y]: [i32; 2],
+    [width, height]: [u32; 2],
+    scale: f64,
+    ratio: f64,
+) -> ([i32; 2], [u32; 2]) {
+    let sw = width as f64 / scale;
+    let sh = height as f64 / scale;
+    let w = (sw * 0.72)
+        .max(880.)
+        .min(sw - 96.)
+        .round()
+        .max(320.)
+        .min(sw);
+    let h = (sh * 0.38)
+        .clamp(340., 560.)
+        .min(sh - 96.)
+        .round()
+        .max(180.)
+        .min(sh);
+    let left = ((sw - w) / 2.).round();
+    let top = (sh * ratio.clamp(0.08, 0.92) - h / 2.)
+        .round()
+        .clamp(0., sh - h);
+    (
+        [
+            x + (left * scale).round() as i32,
+            y + (top * scale).round() as i32,
+        ],
+        [(w * scale).round() as u32, (h * scale).round() as u32],
+    )
+}
+
+#[test]
+fn lyric_position_tracks_ratio_on_scaled_secondary_displays() {
+    let bounds = |ratio| lyrics_bounds([-2880, -120], [2880, 1620], 1.5, ratio);
+    let ([x, top], [w, h]) = bounds(0.08);
+    assert_eq!((x, top, w, h), (-2476, -120, 2073, 615));
+    assert_eq!(bounds(0.5).0[1], 383);
+    assert_eq!(bounds(0.92).0[1], 885);
+}
+
 #[cfg(feature = "tauri-desktop")]
 pub fn place(win: &tauri::WebviewWindow, monitor: &tauri::Monitor) -> tauri::Result<()> {
     let scale = monitor.scale_factor();

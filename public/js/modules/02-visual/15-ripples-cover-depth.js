@@ -363,9 +363,11 @@ function tweenFloatAlpha(from, to, durationMs) {
 function revealIdleParticles(target, durationMs) {
   if (!uniforms || !uniforms.uFloatAlpha) return;
   if (floatAlphaTween) { cancelAnimationFrame(floatAlphaTween.raf); floatAlphaTween = null; }
-  uniforms.uFloatAlpha.value = 0;
-  if (floatGroup) destroyFloatLayer();
-  return;
+  if (!fx.floatLayer) {
+    destroyFloatLayer();
+    return;
+  }
+  createFloatLayer();
   var next = typeof target === 'number' ? target : IDLE_PARTICLE_ALPHA;
   var from = uniforms.uFloatAlpha.value || 0;
   if (from >= next - 0.01) return;

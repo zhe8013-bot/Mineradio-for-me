@@ -59,6 +59,9 @@ $env:MINERADIO_USER_DATA_DIR=Join-Path $env:RUNNER_TEMP 'frame-profile'
 $env:MINERADIO_APP_ROOT=(Resolve-Path 'scripts/frame-test').Path
 $env:MINERADIO_DISABLE_SYSTEM_MEMORY_PURGE='1'
 $report=Join-Path $env:MINERADIO_USER_DATA_DIR 'current-fx-autosave.json'
+$cache=Join-Path $env:RUNNER_TEMP 'frame cache'
+New-Item -Path $env:MINERADIO_USER_DATA_DIR -ItemType Directory -Force | Out-Null
+ConvertTo-Json -InputObject $cache | Set-Content "$env:MINERADIO_USER_DATA_DIR/cache-settings.json" -Encoding utf8NoBOM
 $wall=[System.Windows.Forms.Form]::new()
 $wall.FormBorderStyle='None'
 $wall.StartPosition='Manual'
@@ -68,12 +71,16 @@ $wall.Show()
 $wall.Refresh()
 try {
     $app=Start-Process '.\Mineradio-Rust-Trial\Mineradio.exe' -PassThru
-    foreach ($phase in 'startup','maximized','restored','fullscreen1','windowed1','fullscreen2','windowed2') {
+    foreach ($phase in 'startup','maximized','restored','fullscreen1','windowed1','fullscreen2','windowed2','power') {
         $end=[DateTime]::UtcNow.AddSeconds(30)
         do {
             [System.Windows.Forms.Application]::DoEvents()
             Start-Sleep -Milliseconds 100
             $app.Refresh()
+            if (Test-Path $report) {
+                $result=Get-Content $report -Raw | ConvertFrom-Json
+                if ($result.phase -eq 'failed') {throw $result.error}
+            }
             if ($app.HasExited -or [DateTime]::UtcNow -gt $end) {throw "No frame for $phase"}
         } until ((Test-Path $report) -and (Get-Content $report -Raw | ConvertFrom-Json).phase -eq $phase)
         Write-Host "Inspecting $phase"
@@ -89,6 +96,9 @@ try {
             [FrameProbe]::Check($h,$false,$false)
         }
     }
+    if (!(Get-ChildItem "$cache/lyrics" -Filter '*.json')) {throw 'Missing lyric cache'}
+    if (!(Get-ChildItem "$cache/chromium/webview2-cache" -File -Recurse)) {throw 'WebView2 ignored disk cache directory'}
+    Write-Host 'Minimize, tray, restore, memory protection and disk cache verified'
     Write-Host 'Visible WebView2 frame and transparent edges verified'
 } finally {
     if ($app -and !$app.HasExited) { $app.Kill(); $app.WaitForExit() }

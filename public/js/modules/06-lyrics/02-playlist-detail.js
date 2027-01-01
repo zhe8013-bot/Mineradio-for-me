@@ -382,7 +382,9 @@ async function loadMorePlaylistPanelDetailTracks(reason) {
   st.loadingMore = reason !== 'initial';
   if (st.loadingMore) renderPlaylistPanelDetailRows();
   try {
-    var r = await fetchPlaylistTracksPage(provider, pid, { limit: PLAYLIST_DETAIL_BATCH_SIZE, offset: offset }, controller ? { signal: controller.signal } : { timeoutMs: 12000 });
+    var params = { limit: PLAYLIST_DETAIL_BATCH_SIZE, offset: offset };
+    if (provider === 'qishui' && offset && st.nextCursor) params.cursor = st.nextCursor;
+    var r = await fetchPlaylistTracksPage(provider, pid, params, controller ? { signal: controller.signal } : { timeoutMs: 12000 });
     if (playlistPanelDetailState.token !== token || playlistPanelDetailState.key !== st.key) return false;
     var rawTracks = r && r.tracks || [];
     if (r && r.error && !rawTracks.length) throw new Error(r.message || r.error);
@@ -391,6 +393,7 @@ async function loadMorePlaylistPanelDetailTracks(reason) {
     var responseTotal = Number(r && (r.total || (r.playlist && r.playlist.trackCount))) || 0;
     st.total = Math.max(st.total || 0, responseTotal, st.tracks.length);
     st.nextOffset = Math.max(offset + rawTracks.length, Number(r && r.nextOffset) || 0);
+    st.nextCursor = r && r.nextCursor;
     st.hasMore = !!(r && r.hasMore);
     if (!rawTracks.length || (!added && st.nextOffset <= offset)) st.hasMore = false;
     st.loading = false;
@@ -510,6 +513,7 @@ function playPlaylistPanelDetailTrack(index) {
     startIndex: index,
     total: playlistPanelDetailState.total,
     nextOffset: playlistPanelDetailState.nextOffset,
+    nextCursor: playlistPanelDetailState.nextCursor,
     hasMore: playlistPanelDetailState.hasMore,
     preserveHomeState: true
   });

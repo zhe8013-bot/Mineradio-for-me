@@ -16,10 +16,11 @@ pub struct WallpaperProjectEntry {
     pub media_file: String,
     pub preview_file: String,
     pub engine_playable: bool,
+    pub workshop_id: String,
     pub mute_properties: Vec<String>,
 }
 
-/// Validates a Wallpaper Engine `.pkg` header (`PKGV\d{4}`) matching `wallpaper-engine-library.js`.
+/// Validates a Wallpaper Engine .pkg or .pak header.
 pub fn validate_scene_package(pkg_path: &Path) -> bool {
     let Ok(mut f) = fs::File::open(pkg_path) else {
         return false;
@@ -37,34 +38,7 @@ pub fn validate_scene_package(pkg_path: &Path) -> bool {
         .any(|w| &w[..4] == b"PKGV" && w[4..8].iter().all(|b| b.is_ascii_digit()))
 }
 
-pub fn analyze_scene_mute_properties(project_json: &Value) -> Vec<String> {
-    let mut keys = Vec::new();
-    let Some(props) = project_json
-        .pointer("/general/properties")
-        .and_then(Value::as_object)
-    else {
-        return keys;
-    };
-    for (k, v) in props {
-        let low_k = k.to_ascii_lowercase();
-        let text = v
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if low_k.contains("audio")
-            || low_k.contains("mute")
-            || low_k.contains("volume")
-            || text.contains("audio")
-            || text.contains("sound")
-            || text.contains("音量")
-            || text.contains("静音")
-        {
-            keys.push(k.clone());
-        }
-    }
-    keys
-}
+pub use crate::wallpaper_audio::{analyze_scene_mute_properties, silent_properties};
 
 use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
@@ -91,7 +65,14 @@ impl ProjectIndex {
     pub fn scan(&mut self, roots: &[PathBuf]) -> Vec<WallpaperProjectEntry> {
         let mut dirs = HashSet::new();
         let mut containers = HashSet::new();
+        let mut selected = HashMap::new();
         for root in roots {
+            if root.is_file() {
+                if let Some(item) = WallpaperEngineLibrary::inspect_project_file(root) {
+                    selected.insert(item.id.clone(), item);
+                }
+                continue;
+            }
             let Ok(root) = root.canonicalize() else {
                 continue;
             };
@@ -149,6 +130,11 @@ impl ProjectIndex {
             self.entries.insert(dir, (version, item.clone()));
             results.push(item);
         }
+        // Explicit package picks take precedence even on a warm Steam scan.
+        if !selected.is_empty() {
+            results.retain(|item| !selected.contains_key(&item.id));
+            results.extend(selected.into_values());
+        }
         results.sort_unstable_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
         results
     }
@@ -169,6 +155,21 @@ impl WallpaperEngineLibrary {
     }
 
     pub fn inspect_project_dir(dir: &Path) -> Option<WallpaperProjectEntry> {
+        Self::inspect(dir, None)
+    }
+
+    pub fn inspect_project_file(file: &Path) -> Option<WallpaperProjectEntry> {
+        let name = file.file_name()?.to_str()?;
+        if name.eq_ignore_ascii_case("project.json") {
+            return Self::inspect_project_dir(file.parent()?);
+        }
+        if !is_package(file) {
+            return None;
+        }
+        Self::inspect(file.parent()?, Some(name)).filter(|item| item.engine_playable)
+    }
+
+    fn inspect(dir: &Path, selected: Option<&str>) -> Option<WallpaperProjectEntry> {
         let canonical_dir = fs::canonicalize(dir).ok()?;
         let project_file = canonical_dir.join("project.json");
         if project_file.canonicalize().ok()? != project_file
@@ -186,14 +187,6 @@ impl WallpaperEngineLibrary {
             .to_ascii_lowercase();
 
         let rel_file = parsed.get("file").and_then(Value::as_str).unwrap_or("");
-        let rel_file = if project_type == "scene"
-            && !rel_file.to_lowercase().ends_with(".pkg")
-            && canonical_dir.join("scene.pkg").is_file()
-        {
-            "scene.pkg"
-        } else {
-            rel_file
-        };
         if project_type.is_empty() {
             let suffix = Path::new(rel_file)
                 .extension()?
@@ -220,33 +213,61 @@ impl WallpaperEngineLibrary {
         let preview_file = parsed["preview"]
             .as_str()
             .into_iter()
+            .chain(parsed["cover"].as_str())
+            .chain(parsed["poster"].as_str())
             .chain([
                 "preview.jpg",
                 "preview.jpeg",
                 "preview.png",
                 "preview.webp",
                 "preview.gif",
+                "cover.jpg",
+                "cover.png",
+                "cover.webp",
             ])
+            .filter(|s| {
+                matches!(
+                    s.rsplit('.')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "jpg" | "jpeg" | "gif" | "png" | "webp"
+                )
+            })
             .find_map(resolve)
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let media_canon = if matches!(project_type.as_str(), "scene" | "video" | "image") {
-            resolve(rel_file)?
-        } else if !preview_file.is_empty() {
-            PathBuf::new()
+        let media = if project_type == "scene" {
+            let package = if let Some(name) = selected {
+                resolve(name)
+            } else {
+                [rel_file, "scene.pkg", "scene.pak"]
+                    .into_iter()
+                    .filter(|name| is_package(Path::new(name)))
+                    .find_map(resolve)
+            };
+            package.filter(|p| is_package(p) && validate_scene_package(p))
+        } else if matches!(project_type.as_str(), "video" | "image") {
+            Some(resolve(rel_file)?)
         } else {
+            None
+        };
+        if media.is_none() && preview_file.is_empty() {
             return None;
-        };
-        let engine_playable = if project_type == "scene" {
-            media_canon
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("pkg"))
-                .unwrap_or(false)
-                && validate_scene_package(&media_canon)
-        } else {
-            false
-        };
+        }
+        let engine_playable = project_type == "scene" && media.is_some();
+        let media_canon = media.unwrap_or_default();
+        let workshop_id = [
+            parsed["workshopid"].as_str(),
+            parsed["workshopId"].as_str(),
+            canonical_dir.file_name().and_then(|s| s.to_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|s| (5..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("")
+        .to_owned();
         let id = hex::encode(Sha256::digest(canonical_dir.to_string_lossy().as_bytes()))[..24]
             .to_string();
         let title = parsed
@@ -265,14 +286,57 @@ impl WallpaperEngineLibrary {
             media_file: media_canon.to_string_lossy().into_owned(),
             preview_file,
             engine_playable,
+            workshop_id,
             mute_properties: analyze_scene_mute_properties(&parsed),
         })
     }
 }
 
+fn is_package(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pkg") || ext.eq_ignore_ascii_case("pak"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_package_overrides_warm_scan_and_is_staged_by_name() {
+        let dir = std::env::temp_dir().join(format!("mr-package-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let project =
+            serde_json::json!({"type":"scene","file":"scene.pak","workshopid":"1234567890"});
+        fs::write(dir.join("project.json"), project.to_string()).unwrap();
+        fs::write(dir.join("scene.pak"), b"PKGV0003default").unwrap();
+        let custom = dir.join("custom-name.pak");
+        fs::write(&custom, b"PKGV0004selected").unwrap();
+        let mut cache = ProjectIndex::default();
+        let normal = cache.scan(std::slice::from_ref(&dir));
+        assert!(normal[0].engine_playable && normal[0].media_file.ends_with("scene.pak"));
+        let rows = cache.scan(&[dir.clone(), custom.clone()]);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].media_file.ends_with("custom-name.pak"));
+        assert_eq!(rows[0].workshop_id, "1234567890");
+        let staged =
+            crate::silent_scene::Staged::create(dir.join("copy"), &custom, project, &Value::Null)
+                .unwrap();
+        let manifest: Value = serde_json::from_slice(&fs::read(staged.project()).unwrap()).unwrap();
+        assert_eq!(manifest["file"], "scene.pak");
+        assert_eq!(
+            fs::read(dir.join("copy/scene.pak")).unwrap(),
+            b"PKGV0004selected"
+        );
+        drop(staged);
+        assert!(
+            cache.scan(std::slice::from_ref(&dir))[0]
+                .media_file
+                .ends_with("scene.pak")
+        );
+        fs::write(&custom, b"not a scene").unwrap();
+        assert!(WallpaperEngineLibrary::inspect_project_file(&custom).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn validates_pkgv_header_and_blocks_path_traversal() {
@@ -296,38 +360,6 @@ mod tests {
     }
 }
 
-/// Apply only explicitly audio-related settings. Do not edit the original project.
-pub fn silent_properties(project: &Value) -> Value {
-    let mut settings = serde_json::json!({"volume":0});
-    for key in analyze_scene_mute_properties(project).into_iter().take(32) {
-        let name = key.to_ascii_lowercase();
-        if key.is_empty()
-            || key.len() > 64
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || matches!(
-                name.as_str(),
-                "volume" | "__proto__" | "prototype" | "constructor"
-            )
-        {
-            continue;
-        }
-        let p = &project["general"]["properties"][&key];
-        let label = format!("{} {}", name, p["text"].as_str().unwrap_or("")).to_lowercase();
-        if label.contains("mute") || label.contains("静音") {
-            settings[&key] = true.into();
-        } else if label.contains("volume") || label.contains("音量") {
-            settings[&key] = 0.into();
-        } else if (p["type"] == "bool" || p["value"].is_boolean())
-            && !label.contains("react")
-            && !label.contains("spectrum")
-        {
-            settings[&key] = false.into();
-        }
-    }
-    settings
-}
 #[test]
 fn scene_settings_are_scoped() {
     let p = serde_json::json!({"general":{"properties":{"sound_mute":{},"audio_reactive":{"type":"bool"},"musicVolume":{},"color":{},"bad audio key":{"type":"bool"}}}});

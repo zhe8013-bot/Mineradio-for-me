@@ -213,6 +213,30 @@ impl Visual {
         let (top, bottom) = axis(t, b, height, sh);
         [left, top, right, bottom]
     }
+
+    #[cfg(any(windows, test))]
+    fn pointer(self, size: (i32, i32), source: (i32, i32), x: u16, y: u16) -> (isize, isize) {
+        let [l, t, r, b] = self.crop(size.0, size.1, source.0, source.1);
+        // The renderer encodes each axis as an unsigned 16-bit fraction.
+        let pixel = |a: i32, end: i32, unit: u16| {
+            (a + (f64::from(unit) / 65535. * (end - a - 1) as f64).round() as i32) as isize
+        };
+        (pixel(l, r, x), pixel(t, b, y))
+    }
+}
+#[test]
+fn pointer_follows_visible_crop_including_last_pixel() {
+    let visual = Visual {
+        x: 0.5,
+        y: -0.5,
+        scale: 1.5,
+        ..Default::default()
+    };
+    let point = |x, y| visual.pointer((800, 600), (1200, 900), x, y);
+    assert_eq!(point(0, 0), (0, 300));
+    assert_eq!(point(16384, 49151), (200, 749));
+    assert_eq!(point(32768, 32768), (400, 600));
+    assert_eq!(point(65535, 65535), (799, 899));
 }
 #[test]
 fn offsets_never_expose_outside_thumbnail() {
@@ -325,7 +349,7 @@ pub mod host {
 
     pub enum Event {
         Style(Visual),
-        Pointer(f64, f64),
+        Pointer(u16, u16),
         Glass(Geometry),
         Realign,
     }
@@ -566,11 +590,20 @@ pub mod host {
                                 }
                                 Ok(Event::Pointer(x, y)) => {
                                     let mut client = RECT::default();
-                                    if GetClientRect(source, &mut client).is_ok() {
-                                        let x = (x.clamp(0., 1.) * client.right as f64) as isize;
-                                        let y = (y.clamp(0., 1.) * client.bottom as f64) as isize;
+                                    if show
+                                        && let Some(input) = scene.input_window()
+                                        && GetClientRect(input, &mut client).is_ok()
+                                        && client.right > 0
+                                        && client.bottom > 0
+                                    {
+                                        let (x, y) = style.pointer(
+                                            (width, height),
+                                            (client.right, client.bottom),
+                                            x,
+                                            y,
+                                        );
                                         let _ = PostMessageW(
-                                            source,
+                                            input,
                                             WM_MOUSEMOVE,
                                             WPARAM(0),
                                             LPARAM((y << 16) | (x & 65535)),

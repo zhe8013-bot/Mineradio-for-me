@@ -120,10 +120,13 @@ async function removeTrackFromBuiltInPlaylist(id, index) {
     return false;
   }
   if (playlistPanelDetailState && playlistPanelDetailState.key === 'mineradio:' + String(id || '')) {
-    playlistPanelDetailState.tracks.splice(Number(index), 1);
-    playlistPanelDetailState.total = Math.max(0, playlistPanelDetailState.tracks.length);
-    playlistPanelDetailState.nextOffset = playlistPanelDetailState.tracks.length;
-    playlistPanelDetailState.hasMore = false;
+    var st = playlistPanelDetailState;
+    var summary = (result.playlists || []).find(function (item) { return String(item.id) === String(id); });
+    st.tracks.splice(Number(index), 1);
+    st.total = Math.max(st.tracks.length, summary ? Number(summary.trackCount) : st.total - 1);
+    st.nextOffset = st.tracks.length;
+    st.hasMore = st.nextOffset < st.total;
+    if (st.playlist) st.playlist.trackCount = st.total;
   }
   applyBuiltInPlaylistSnapshot(result, { preserveScroll: true, reason: 'built-in-playlist-remove-track' });
   if (typeof showToast === 'function') showToast('已从内置歌单移除');

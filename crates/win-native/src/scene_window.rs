@@ -46,6 +46,7 @@ mod native {
         pid: u32,
         title: Vec<u16>,
         pending: Option<std::time::Instant>,
+        input: Option<HWND>,
     }
     impl Source {
         pub fn new(hwnd: HWND, pid: u32, title: Vec<u16>) -> Self {
@@ -54,6 +55,7 @@ mod native {
                 pid,
                 title,
                 pending: None,
+                input: None,
             };
             // Do not expose the render-only scene as a second application in
             // Alt+Tab. This is best effort, independent of bounds enforcement.
@@ -78,6 +80,58 @@ mod native {
                     && GetWindowTextW(self.hwnd, &mut actual) > 0
                     && actual.starts_with(&self.title)
             }
+        }
+
+        fn is_input(&self, hwnd: HWND) -> bool {
+            let mut pid = 0;
+            let mut class = [0; 64];
+            let mut title = [0; 64];
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid != self.pid || GetAncestor(hwnd, GA_ROOT) != self.hwnd {
+                    return false;
+                }
+                let n = GetClassNameW(hwnd, &mut class) as usize;
+                let m = GetWindowTextW(hwnd, &mut title) as usize;
+                class[..n]
+                    .iter()
+                    .copied()
+                    .eq("WPEDesktopDX11Window".encode_utf16())
+                    && title[..m]
+                        .iter()
+                        .copied()
+                        .eq("WPELiveWallpaper".encode_utf16())
+            }
+        }
+
+        // The play-in-window frame is not the Scene's mouse input surface.
+        // Only relay to the unique matching child of this verified session.
+        pub fn input_window(&mut self) -> Option<HWND> {
+            if let Some(child) = self.input.filter(|h| self.is_input(*h)) {
+                return Some(child);
+            }
+            unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
+                // EnumChildWindows calls this synchronously before returning.
+                unsafe {
+                    (&mut *(data.0 as *mut Vec<HWND>)).push(hwnd);
+                }
+                BOOL(1)
+            }
+            let mut children = Vec::<HWND>::new();
+            unsafe {
+                let _ = EnumChildWindows(
+                    self.hwnd,
+                    Some(collect),
+                    LPARAM(std::ptr::from_mut(&mut children) as isize),
+                );
+            }
+            let mut inputs = children.into_iter().filter(|h| self.is_input(*h));
+            let first = inputs.next()?;
+            if inputs.next().is_some() {
+                return None;
+            }
+            self.input = Some(first);
+            self.input
         }
 
         // Some engine versions re-centre the scene after launch or a mode

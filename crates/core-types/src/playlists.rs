@@ -46,6 +46,8 @@ const TRACK_FIELDS: &[&str] = &[
     "name",
     "title",
     "artist",
+    "artistId",
+    "artistMid",
     "album",
     "cover",
     "duration",
@@ -109,6 +111,8 @@ pub struct PlaylistPage {
     pub total: usize,
     pub offset: usize,
     pub limit: usize,
+    pub next_offset: usize,
+    pub has_more: bool,
     pub tracks: Vec<Value>,
 }
 
@@ -132,30 +136,27 @@ fn value_as_string(v: Option<&Value>) -> String {
 }
 
 fn normalize_provider(obj: &Map<String, Value>) -> &'static str {
+    let has = |key: &str| !value_as_string(obj.get(key)).trim().is_empty();
     let raw = ["provider", "source", "type"]
         .iter()
-        .find_map(|k| obj.get(*k).and_then(Value::as_str))
+        .find_map(|k| {
+            obj.get(*k)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        })
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    if raw == "spotify" || obj.contains_key("spotifyId") || obj.contains_key("spotifyUri") {
+    if raw == "spotify" || has("spotifyId") || has("spotifyUri") {
         return "unsupported";
     }
-    if raw == "local"
-        || obj.contains_key("localFileId")
-        || obj.contains_key("localKey")
-        || obj.contains_key("localUrl")
-    {
+    if raw == "local" || has("localFileId") || has("localKey") || has("localUrl") {
         return "local";
     }
     if raw == "qq" {
         return "qq";
     }
-    if raw == "kugou"
-        || obj.contains_key("hash")
-        || obj.contains_key("fileHash")
-        || obj.contains_key("audioHash")
-    {
+    if raw == "kugou" || has("hash") || has("fileHash") || has("audioHash") {
         return "kugou";
     }
     if raw == "qishui" {
@@ -240,6 +241,19 @@ pub fn sanitize_track(input: &Value) -> Option<Value> {
     out.insert("title".into(), Value::String(title));
     out.insert("artist".into(), Value::String(artist));
     let identity = track_identity(&out, provider)?;
+    // Imported Electron URLs carry a session-scoped mineradio-local:// handle.
+    // Rebuild from the library key on every read, including prior migrations.
+    if let Some(id) = identity.strip_prefix("local:")
+        && id.len() == 24
+        && id.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        out.insert("localFileId".into(), Value::String(id.to_owned()));
+        out.insert("localKey".into(), Value::String(id.to_owned()));
+        out.insert(
+            "localUrl".into(),
+            Value::String(format!("/api/local/audio/{id}")),
+        );
+    }
     out.insert("builtInIdentity".into(), Value::String(identity));
     let val = Value::Object(out);
     if serde_json::to_vec(&val).ok()?.len() > MAX_TRACK_BYTES {
@@ -378,19 +392,22 @@ impl BuiltInPlaylistLibrary {
     pub fn read_page(&self, id: &str, offset: usize, limit: usize) -> Option<PlaylistPage> {
         let pl = self.playlists.iter().find(|p| p.id == id)?;
         let capped_limit = limit.clamp(1, 500);
-        let tracks = pl
+        let tracks: Vec<_> = pl
             .tracks
             .iter()
             .skip(offset)
             .take(capped_limit)
             .cloned()
             .collect();
+        let next_offset = offset.saturating_add(tracks.len());
         Some(PlaylistPage {
             ok: true,
             playlist: summarize(pl),
             total: pl.tracks.len(),
             offset,
             limit: capped_limit,
+            next_offset,
+            has_more: next_offset < pl.tracks.len(),
             tracks,
         })
     }
@@ -510,7 +527,24 @@ mod tests {
         let reloaded = BuiltInPlaylistLibrary::open(&dir);
         let page = reloaded.read_page(&pl.id, 0, 50).unwrap();
         assert_eq!(page.total, 2);
+        let first = serde_json::to_value(reloaded.read_page(&pl.id, 0, 1).unwrap()).unwrap();
+        assert_eq!(first["nextOffset"], 1);
+        assert_eq!(first["hasMore"], true);
+        let last = reloaded.read_page(&pl.id, 1, 1).unwrap();
+        assert_eq!(last.tracks[0]["provider"], "kugou");
+        assert_eq!(last.next_offset, 2);
+        assert!(!last.has_more);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_provider_hints_do_not_override_online_tracks() {
+        let saved = sanitize_track(&json!({"provider":"","source":"qq","mid":"abc","qqId":42,
+            "artistMid":"artist","localKey":"","hash":"","spotifyUri":null}))
+        .unwrap();
+        assert_eq!(saved["provider"], "qq");
+        assert_eq!(saved["qqId"], 42);
+        assert_eq!(saved["artistMid"], "artist");
     }
 }

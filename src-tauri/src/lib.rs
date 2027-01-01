@@ -2,6 +2,8 @@
 mod accounts;
 #[cfg(any(test, feature = "tauri-desktop"))]
 mod archive;
+#[cfg(any(test, feature = "tauri-desktop"))]
+mod cache;
 pub mod desktop_core;
 #[cfg(any(test, feature = "tauri-desktop"))]
 mod drop_files;
@@ -66,6 +68,7 @@ pub fn run_desktop_app() {
 
     #[tauri::command]
     fn desktop_window_minimize(win: WebviewWindow) -> Result<Value, String> {
+        trial::leave_desktop(&win)?;
         win.minimize().map_err(|e| e.to_string())?;
         Ok(window_state_json(&win))
     }
@@ -158,7 +161,9 @@ pub fn run_desktop_app() {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| state.get_close_behavior());
         if mode == "tray" {
+            trial::leave_desktop(&win)?;
             win.hide().map_err(|e| e.to_string())?;
+            trial::window_changed(&win);
         } else {
             win.app_handle().exit(0);
         }
@@ -179,12 +184,10 @@ pub fn run_desktop_app() {
     }
 
     #[tauri::command]
-    fn memory_trim_app(win: WebviewWindow, state: State<'_, Arc<DesktopCore>>) -> Value {
-        if win.is_visible().unwrap_or(true) && !win.is_minimized().unwrap_or(false) {
-            return json!({"ok":false,"skipped":true,"reason":"foreground-visible"});
-        }
-        let mut result = serde_json::to_value(state.memory_trim()).unwrap_or_default();
-        result["after"] = trial::memory_payload(&state)["snapshot"].clone();
+    async fn memory_trim_app(win: WebviewWindow, reason: Option<String>) -> Value {
+        let mut result = trial::trim_player(&win, reason.as_deref() == Some("manual-force")).await;
+        result["after"] =
+            trial::memory_payload(&win.state::<Arc<DesktopCore>>())["snapshot"].clone();
         result
     }
 
@@ -269,7 +272,8 @@ pub fn run_desktop_app() {
             .read_page(&id, offset, limit)
         {
             Some(page) => serde_json::to_value(page).unwrap_or_default(),
-            None => json!({ "ok": false, "tracks": [], "total": 0 }),
+            None => json!({ "ok": false, "error": "BUILT_IN_PLAYLIST_NOT_FOUND",
+                "tracks": [], "total": 0, "nextOffset": 0, "hasMore": false }),
         }
     }
 
@@ -394,8 +398,9 @@ pub fn run_desktop_app() {
     }
 
     #[tauri::command]
-    fn wallpaper_mode_status(state: State<'_, Arc<DesktopCore>>) -> Value {
-        wallpapers::desktop_status(&state.workerw.lock().unwrap().state())
+    fn wallpaper_mode_status(win: WebviewWindow, state: State<'_, Arc<DesktopCore>>) -> Value {
+        let mode = state.workerw.lock().unwrap().state().clone();
+        wallpapers::desktop_status(&win, &mode)
     }
 
     #[tauri::command]
@@ -475,16 +480,14 @@ pub fn run_desktop_app() {
     let legacy = migration::startup(&paths.user_data_dir);
     #[cfg(not(windows))]
     let legacy: Option<serde_json::Value> = None;
-    if std::env::var_os("MINERADIO_BEAT_CACHE_DIR").is_none_or(|s| s.is_empty()) {
-        paths.beatmap_cache_dir = trial::cache_root(&paths)
-            .map(|p| p.join("beatmaps"))
-            .unwrap_or_else(|| paths.beatmap_cache_dir.with_file_name("beatmaps-trial"));
-    }
+    let core = Arc::new(DesktopCore::new(paths));
+    let paths = core.paths.clone();
     let library_profile = paths.user_data_dir.join("WebView2");
-    let core = Arc::new(DesktopCore::new(paths.clone()));
+    let browser_args = core.cache.browser_args();
     let initial_fx = core.read_fx_autosave();
     let init_script = format!(
-        "if (window.top === window) window.__MINERADIO_INITIAL_FX_AUTOSAVE__ = {};\n{}",
+        "if (window.top === window) {{ window.__MINERADIO_INITIAL_CLOSE_BEHAVIOR__ = {}; window.__MINERADIO_INITIAL_FX_AUTOSAVE__ = {}; }}\n{}",
+        json!(core.get_close_behavior()),
         serde_json::to_string(&initial_fx).unwrap_or_else(|_| "null".into()),
         TAURI_BRIDGE_SCRIPT
     );
@@ -559,6 +562,7 @@ pub fn run_desktop_app() {
             accounts::provider_login,
             wallpapers::wallpaper_library,
             updates::trial_update,
+            updates::open_update_page,
             wallpapers::scene_control,
             trial::memory_configure,
             trial::memory_purge,
@@ -573,6 +577,7 @@ pub fn run_desktop_app() {
             trial::global_hotkeys,
             trial::desktop_lyrics,
             trial::move_lyrics,
+            trial::lyrics_pointer_capture,
             local_library_list,
             local_library_lyric,
             update_get_state,
@@ -587,6 +592,7 @@ pub fn run_desktop_app() {
             let url = format!("http://127.0.0.1:{port}/").parse().unwrap();
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .data_directory(library_profile)
+                .additional_browser_args(&browser_args)
                 .on_navigation(move |url| {
                     url.scheme() == "http"
                         && url.host_str() == Some("127.0.0.1")
@@ -619,6 +625,16 @@ pub fn run_desktop_app() {
             wallpapers::track_desktop(main.clone());
             let handle = app.handle().clone();
             main.on_window_event(move |event| {
+                if matches!(
+                    event,
+                    tauri::WindowEvent::Focused(_)
+                        | tauri::WindowEvent::Resized(_)
+                        | tauri::WindowEvent::Moved(_)
+                        | tauri::WindowEvent::ScaleFactorChanged { .. }
+                ) && let Some(win) = handle.get_webview_window("main")
+                {
+                    trial::window_changed(&win);
+                }
                 if let tauri::WindowEvent::DragDrop(event) = event
                     && let Some(win) = handle.get_webview_window("main")
                 {
@@ -634,8 +650,11 @@ pub fn run_desktop_app() {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     if handle.state::<Arc<DesktopCore>>().get_close_behavior() == "tray" {
                         api.prevent_close();
-                        if let Some(win) = handle.get_webview_window("main") {
+                        if let Some(win) = handle.get_webview_window("main")
+                            && trial::leave_desktop(&win).is_ok()
+                        {
                             let _ = win.hide();
+                            trial::window_changed(&win);
                         }
                     } else {
                         handle.exit(0);

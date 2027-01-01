@@ -1,7 +1,7 @@
 use crate::lrc::{find_section_entries, parse_lrc};
 use crate::profile::{NormalizedTrackProfile, normalize_beat_map};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +26,8 @@ pub struct TransitionRequest {
     pub to_map: Value,
     #[serde(default)]
     pub set_mode: String,
+    pub minimum_listen_until: Option<f64>,
+    pub max_entry_time: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,7 +39,7 @@ pub struct TimelinePoint {
     pub gain_to: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionPlan {
     pub ok: bool,
@@ -65,12 +67,49 @@ pub struct TransitionPlan {
     pub risks: Vec<String>,
 }
 
+impl TransitionPlan {
+    /// Keep absolute planner points for diagnostics. The player consumes relative
+    /// seconds for actions, milliseconds for ramps, and takes ownership at full gain.
+    pub fn playback_response(&self) -> Value {
+        if !self.ok {
+            return json!({"ok": false, "error": "CUEFIELD_NO_SAFE_WINDOW"});
+        }
+        let span = round3(self.landing_at - self.mix_start);
+        let duration_ms = (span * 1000.0).round() as u64;
+        let mut response = json!(self);
+        response["chosen"] = json!({
+            "recipe": self.recipe,
+            "transitionRecipe": self.transition_recipe,
+            "score": self.score,
+            "evaluation": {"tier": self.tier, "score": self.score, "risks": self.risks},
+            "protectedUntil": self.minimum_listen_until,
+            "exit": {"time": self.exit_time},
+            "entry": {"time": self.entry_time},
+            "mixStart": self.mix_start,
+            "handoffAt": self.landing_at,
+            "audibleOverlap": span,
+            "overlapClass": self.overlap_class,
+            "timeline": [
+                {"t": 0, "deck": "B", "op": "play", "at": self.entry_time, "volume": 0},
+                {"t": 0, "deck": "B", "op": "volume", "value": 1,
+                 "curve": "equal-power-in", "duration": duration_ms},
+                {"t": 0, "deck": "A", "op": "volume", "value": 0,
+                 "curve": "equal-power-out", "duration": duration_ms},
+                {"t": span, "deck": "B", "op": "handoff"}
+            ]
+        });
+        response
+    }
+}
+
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
 fn snap_to_downbeat(profile: &NormalizedTrackProfile, target: f64, min_t: f64, max_t: f64) -> f64 {
     let clamped = target.clamp(min_t, max_t);
+    // Sparse maps must not skip a long outro or intro to find a distant downbeat.
+    let max_shift = 4.0 * profile.grid_step.clamp(0.3, 1.0);
     profile
         .beats
         .iter()
@@ -81,10 +120,18 @@ fn snap_to_downbeat(profile: &NormalizedTrackProfile, target: f64, min_t: f64, m
                 .total_cmp(&(b.time - clamped).abs())
         })
         .map(|b| b.time)
+        .filter(|t| (t - clamped).abs() <= max_shift)
         .unwrap_or(clamped)
 }
 
 pub fn plan_transition(req: &TransitionRequest) -> TransitionPlan {
+    // A partial analysis may describe only the opening seconds of a full track.
+    // Never infer the end of the track from the last detected beat.
+    for map in [&req.from_map, &req.to_map] {
+        if map["partial"] == true || !map["duration"].as_f64().is_some_and(|d| d > 0.0) {
+            return TransitionPlan::default();
+        }
+    }
     let from = normalize_beat_map(
         &req.from_key,
         &req.from_title,
@@ -93,8 +140,11 @@ pub fn plan_transition(req: &TransitionRequest) -> TransitionPlan {
     );
     let to = normalize_beat_map(&req.to_key, &req.to_title, &req.to_artist, &req.to_map);
 
-    let from_dur = from.duration.max(30.0);
-    let to_dur = to.duration.max(30.0);
+    if from.beats.len() < 2 || to.beats.len() < 2 {
+        return TransitionPlan::default();
+    }
+    let from_dur = from.duration;
+    let to_dur = to.duration;
 
     let from_lrc = parse_lrc(&req.from_lrc);
     let to_lrc = parse_lrc(&req.to_lrc);
@@ -103,7 +153,8 @@ pub fn plan_transition(req: &TransitionRequest) -> TransitionPlan {
 
     let listening_floor = (from_dur * 0.58)
         .max(from_hooks.first().map(|h| h.time + 16.0).unwrap_or(45.0))
-        .min((from_dur - 12.0).max(12.0));
+        .min((from_dur - 12.0).max(12.0))
+        .max(req.minimum_listen_until.unwrap_or_default());
 
     let bpm_a = from.quality.bpm;
     let bpm_b = to.quality.bpm;
@@ -134,20 +185,25 @@ pub fn plan_transition(req: &TransitionRequest) -> TransitionPlan {
     };
     let overlap_duration = (overlap_bars * step).clamp(1.6, 12.0);
 
-    let raw_exit = (from_dur - overlap_duration - 4.0).max(listening_floor);
-    let exit_time = snap_to_downbeat(
-        &from,
-        raw_exit,
-        listening_floor,
-        (from_dur - 2.0).max(listening_floor),
-    );
+    // Reserve the entire crossfade on both sides of the musical exit point.
+    let earliest_exit = listening_floor + overlap_duration * 0.4;
+    let latest_exit = from_dur - (overlap_duration * 0.6).max(2.0);
+    if earliest_exit > latest_exit || to_dur <= overlap_duration {
+        return TransitionPlan::default();
+    }
+    let raw_exit = from_dur - overlap_duration - 4.0;
+    let exit_time = snap_to_downbeat(&from, raw_exit, earliest_exit, latest_exit);
 
     let raw_entry = to_hooks
         .first()
         .filter(|h| h.time <= to_dur * 0.28)
         .map(|h| (h.time - overlap_duration * 0.5).max(0.0))
         .unwrap_or(0.0);
-    let entry_time = snap_to_downbeat(&to, raw_entry, 0.0, (to_dur * 0.30).max(1.0));
+    let entry_limit = (to_dur * 0.30).min(req.max_entry_time.unwrap_or(32.0).clamp(0.0, 32.0));
+    let entry_time = snap_to_downbeat(&to, raw_entry, 0.0, entry_limit);
+    if entry_time + overlap_duration >= to_dur {
+        return TransitionPlan::default();
+    }
 
     let mix_start = (exit_time - overlap_duration * 0.4).max(0.0);
     let handoff_at = exit_time;
@@ -272,6 +328,8 @@ mod tests {
             from_map: synthetic_map(124.0, 180.0),
             to_map: synthetic_map(126.0, 190.0),
             set_mode: "smart".into(),
+            minimum_listen_until: None,
+            max_entry_time: None,
         };
         let plan = plan_transition(&req);
         assert!(plan.ok);
@@ -280,5 +338,76 @@ mod tests {
         assert!(plan.beat_grid_trusted);
         assert!(plan.exit_time >= plan.minimum_listen_until);
         assert_eq!(plan.timeline.len(), 3);
+        let response = plan.playback_response();
+        let chosen = &response["chosen"];
+        assert_eq!(chosen["evaluation"]["tier"], plan.tier);
+        assert_eq!(chosen["evaluation"]["score"], plan.score);
+        assert_eq!(chosen["mixStart"], plan.mix_start);
+        assert_eq!(chosen["handoffAt"], plan.landing_at);
+        assert_eq!(chosen["entry"]["time"], plan.entry_time);
+        assert_eq!(chosen["exit"]["time"], plan.exit_time);
+        let actions = chosen["timeline"].as_array().unwrap();
+        let span = round3(plan.landing_at - plan.mix_start);
+        assert_eq!(actions[0]["at"], plan.entry_time);
+        assert_eq!(actions[1]["duration"], (span * 1000.0).round() as u64);
+        assert_eq!(actions[1]["curve"], "equal-power-in");
+        assert_eq!(actions[2]["duration"], actions[1]["duration"]);
+        assert_eq!(actions[2]["curve"], "equal-power-out");
+        assert_eq!(actions[3]["t"], span);
+    }
+
+    #[test]
+    fn respects_listening_floor_and_entry_limit_even_after_snapping() {
+        let req = serde_json::from_value(json!({
+            "fromKey": "a", "toKey": "b",
+            "fromMap": synthetic_map(120.0, 180.0),
+            "toMap": synthetic_map(120.0, 240.0),
+            "toLrc": "[00:50.00]intro",
+            "minimumListenUntil": 174.0, "maxEntryTime": 9.0
+        }))
+        .unwrap();
+        let plan = plan_transition(&req);
+        assert!(plan.ok);
+        assert!(plan.mix_start >= 174.0 && plan.landing_at <= 180.0);
+        assert!(plan.entry_time > 0.0 && plan.entry_time <= 9.0);
+    }
+
+    #[test]
+    fn does_not_schedule_from_incomplete_data_or_an_impossible_window() {
+        let map = synthetic_map(120.0, 120.0);
+        let mut req: TransitionRequest = serde_json::from_value(json!({
+            "fromKey": "a", "toKey": "b", "fromMap": map, "toMap": map
+        }))
+        .unwrap();
+        for bad in [
+            Value::Null,
+            json!({"beats": [0, 0.5]}),
+            json!({"duration": 120, "beats": []}),
+            json!({"duration": 120, "beats": [null, {}, [], -1, 300]}),
+            json!({"duration": 120, "beats": [0, 0.5], "partial": true}),
+            synthetic_map(120.0, 3.0),
+        ] {
+            req.from_map = bad;
+            let response = plan_transition(&req).playback_response();
+            assert_eq!(response["ok"], false);
+            assert!(response.get("chosen").is_none());
+        }
+        req.from_map = map;
+        req.minimum_listen_until = Some(119.5);
+        assert!(!plan_transition(&req).ok);
+    }
+
+    #[test]
+    fn sparse_beats_do_not_pull_the_transition_away_from_the_ends() {
+        let req = serde_json::from_value(json!({
+            "fromKey": "a", "toKey": "b",
+            "fromMap": {"duration": 180, "cameraBeats": [], "beats": [110, 110.5]},
+            "toMap": {"duration": 180, "kicks": [28, 28.5]}
+        }))
+        .unwrap();
+        let plan = plan_transition(&req);
+        assert!(plan.ok);
+        assert!(plan.mix_start > 165.0);
+        assert_eq!(plan.entry_time, 0.0);
     }
 }

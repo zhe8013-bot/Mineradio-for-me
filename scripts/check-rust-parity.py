@@ -1,6 +1,7 @@
 """Compare both HTTP servers in isolated empty profiles. No account or external services required."""
 import http.client
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -51,7 +52,8 @@ def run(tmp, legacy):
             "({async clearStorageData(){},async flushStorageData(){}})};")
         args = [shutil.which("node"), "server.js"]
     else:
-        args = [str(ROOT / "target/debug/mineradio-server")]
+        target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+        args = [str(target / "debug/mineradio-server")]
     proc = subprocess.Popen(args, cwd=tmp, env=env, stdout=subprocess.DEVNULL)
     try:
         for _ in range(120):
@@ -83,12 +85,38 @@ def request(port, case, body):
 def cases():
     for case in CASES:
         yield case, {}
+    for path in sorted(ROUTES):
+        if path.startswith("/api/spotify") and path != "/api/spotify/status":
+            yield path.removeprefix("/api/"), {}
+    yield "beatmap/cache?key=mr%3Afixture", {}
+    yield "+beatmap/cache", {}
+    yield "+beatmap/cache", {"key": "mr:fixture", "map": {"bpm": 111, "beats": [0, .54]},
+                             "provider": "local", "title": "Fixture", "mode": "mr"}
+    yield "beatmap/cache?key=mr%3Afixture", {}
     for provider, key in [("cloud", "id"), ("qq", "mid"), ("kugou", "hash"), ("qishui", "trackId")]:
         for duration, listened, flags in [(30001, 15000, {}), (30001, 15001, {}), (10001, 8000, {}),
                                            (4000, 4000, {}), (180000, 60000, {"trial": True}),
                                            (180000, 60000, {"type": "local"}), (0, 31000, {})]:
             yield "+listen/report", {"sessionId": "offline-fixture", "song": {key: "123", "provider": provider, **flags},
                                      "durationMs": duration, "listenMs": listened}
+
+
+def check_remaining_routes(port, samples):
+    # Check registration and allowed methods without invoking an online
+    # provider. A static fallback is not a successful API match.
+    exercised = {"/api/" + case.lstrip("+").split("?")[0] for case, _ in samples}
+    remaining = ROUTES - exercised
+    for path in sorted(remaining):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+        try:
+            conn.request("OPTIONS", path)
+            result = conn.getresponse()
+            methods = set((result.getheader("Allow") or "").replace(" ", "").split(","))
+            assert result.status == 405 and methods & {"GET", "POST"}, (path, result.status, methods)
+            result.read()
+        finally:
+            conn.close()
+    print(len(exercised), "distinct paths with paired requests,", len(remaining), "additional route checks")
 
 
 def contract(case, result):
@@ -99,6 +127,13 @@ def contract(case, result):
         assert body.pop("version")
     elif case == "beatmap/cache/status":
         assert pathlib.Path(body.pop("dir")).name == "beats"
+    elif case.lstrip("+").split("?")[0] == "beatmap/cache":
+        if "dir" in body:
+            assert pathlib.Path(body.pop("dir")).name == "beats"
+        if "savedAt" in body:
+            assert body.pop("savedAt") > 0
+    elif case.startswith("spotify"):
+        assert status == 404 and body["error"] == "PROVIDER_REMOVED"
     elif case in ("qishui/status", "qishui/login/status", "+qishui/logout"):
         # Desktop Passport replaces Electron's local OAuth files/configuration.
         for field in ("oauthMissing", "oauthConfigSource", "tokenFile", "qrSize"):
@@ -115,16 +150,24 @@ def compare():
             same = 0
             failures = []
             samples = list(cases())
+            check_remaining_routes(new, samples)
+            cache_hits = []
             for case, data in samples:
                 left, right = request(old, case, data), request(new, case, data)
+                if case.startswith("beatmap/cache?"):
+                    cache_hits.append(right[1]["hit"])
+                    if right[1]["hit"]:
+                        assert right[1]["map"]["bpm"] == 111
                 if left == right:
                     same += 1
                 if contract(case, left) != contract(case, right):
                     keys = set(left[1]) | set(right[1])
                     failures.append((case, left[0], right[0], sorted(k for k in keys if left[1].get(k) != right[1].get(k))))
+            assert cache_hits == [False, True], cache_hits
             print(same, "identical responses,", len(samples)-len(failures), "matching contracts out of", len(samples))
             if failures:
                 raise AssertionError(failures)
+            subprocess.run(["node", str(ROOT / "scripts/check-cuefield-contract.js"), str(new)], check=True)
 
 
 if __name__ == "__main__":

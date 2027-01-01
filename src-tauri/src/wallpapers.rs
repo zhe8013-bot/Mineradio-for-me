@@ -21,8 +21,10 @@ pub fn embed(win: &WebviewWindow, core: &DesktopCore, enabled: bool) -> Value {
     });
     #[cfg(not(windows))]
     let result: Result<(), String> = Err("WALLPAPER_PLATFORM_UNSUPPORTED".into());
-    let status = controller.state();
-    json!({"ok":result.is_ok(),"enabled":status.active,"error":result.err(),"status":desktop_status(status)})
+    let status = controller.state().clone();
+    drop(controller);
+    crate::trial::sync_desktop_escape(win, status.active);
+    json!({"ok":result.is_ok(),"enabled":status.active,"error":result.err(),"status":desktop_status(win, &status)})
 }
 
 fn root_id(path: &Path) -> String {
@@ -108,19 +110,23 @@ fn index_action(
 ) -> Result<Value, String> {
     if matches!(action, "details" | "reveal" | "workshop") {
         let key = id.as_ref().ok_or("缺少项目编号")?;
-        let dir = api
-            .wallpaper_files
-            .read()
-            .unwrap()
+        let files = api.wallpaper_files.read().unwrap();
+        let dir = files
             .get(&("root".into(), key.clone()))
             .cloned()
             .ok_or("项目未找到")?;
-        let item = WallpaperEngineLibrary::inspect_project_dir(&dir)
-            .filter(|it| it.id == *key)
-            .ok_or("项目已变更，请刷新识别")?;
-        let workshop = workshop_id(&dir);
+        let scene = files.get(&("scene".into(), key.clone())).cloned();
+        drop(files);
+        let item = match scene {
+            Some(path) if path.parent() == Some(dir.as_path()) => {
+                WallpaperEngineLibrary::inspect_project_file(&path)
+            }
+            _ => WallpaperEngineLibrary::inspect_project_dir(&dir),
+        }
+        .filter(|it| it.id == *key)
+        .ok_or("项目已变更，请刷新识别")?;
         if action != "details" {
-            return workshop_details(workshop, action == "reveal", api);
+            return workshop_details(&item.workshop_id, action == "reveal", api);
         }
         let mut project = describe(&item);
         let data: Value = serde_json::from_str(
@@ -166,15 +172,19 @@ fn index_action(
             rfd::FileDialog::new().pick_folder()
         } else {
             rfd::FileDialog::new()
-                .add_filter("Wallpaper Engine", &["json", "pkg"])
+                .add_filter("Wallpaper Engine", &["json", "pkg", "pak"])
                 .pick_file()
-                .and_then(|f| f.parent().map(Path::to_owned))
         };
         #[cfg(not(windows))]
         let chosen: Option<PathBuf> = None;
         let Some(root) = chosen else {
             return Ok(json!({"ok":false,"canceled":true}));
         };
+        if action == "project" {
+            WallpaperEngineLibrary::inspect_project_file(&root)
+                .ok_or("请选择有效的 project.json 或同目录下的 Wallpaper Engine PKGV 场景包")?;
+            roots.retain(|p| !p.is_file() || p.parent() != root.parent());
+        }
         if !roots.contains(&root) {
             roots.push(root);
         }
@@ -189,7 +199,10 @@ fn index_action(
     if action == "list" && id.as_deref() == Some("refresh") {
         *cache = Default::default();
     }
-    let found = mineradio_win_native::steam::discover(&roots);
+    let mut found = mineradio_win_native::steam::discover(&roots);
+    found
+        .containers
+        .extend(roots.iter().filter(|p| p.is_file()).cloned());
     let engine = engine_for_scan(api, found.engine);
     let (library, native_verified) = std::thread::scope(|scope| {
         let check = scope.spawn(|| {
@@ -241,13 +254,6 @@ fn index_action(
     )
 }
 
-fn workshop_id(dir: &Path) -> &str {
-    dir.file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| (5..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
-        .unwrap_or("")
-}
-
 fn describe(item: &mineradio_win_native::WallpaperProjectEntry) -> Value {
     let ext = |p: &str| {
         Path::new(p)
@@ -263,10 +269,10 @@ fn describe(item: &mineradio_win_native::WallpaperProjectEntry) -> Value {
     let playable =
         matches!(item.project_type.as_str(), "image" | "video") && (video || image(&media));
     let scene = item.engine_playable;
-    let workshop = workshop_id(Path::new(&item.directory));
+    let workshop = &item.workshop_id;
     // Electron hashed non-verbatim, lower-case project paths on Windows.
     let legacy = item.directory.trim_start_matches(r"\\?\").to_lowercase();
-    let legacy_id = &format!("{:x}",Sha256::digest(legacy.as_bytes()))[..24];
+    let legacy_id = &format!("{:x}", Sha256::digest(legacy.as_bytes()))[..24];
     json!({
         "legacyId":legacy_id,"workshopId":workshop,"sourceLabel":if workshop.is_empty(){"本地项目"}else{"创意工坊"},
         "audioPropertyCount":item.mute_properties.len(),"id":item.id,"title":item.title,
@@ -339,7 +345,9 @@ pub async fn scene_control(
     };
     #[cfg(not(windows))]
     let parent = 0;
-    if matches!(action.as_str(), "start" | "stop" | "capture") {
+    // Only pointer samples are disposable. Wait for capture verification on
+    // a worker thread so the final slider value and glass bounds survive it.
+    if action != "pointer" {
         let core = core.inner().clone();
         let api = api.inner().clone();
         return tauri::async_runtime::spawn_blocking(move || {
@@ -369,7 +377,7 @@ fn control(
     if obsolete() {
         return Err("WALLPAPER_ENGINE_START_SUPERSEDED".into());
     }
-    let mut active = if matches!(action.as_str(), "visual" | "pointer" | "glass") {
+    let mut active = if action == "pointer" {
         match core.scene.try_lock() {
             Ok(guard) => guard,
             Err(_) => return Ok(json!({"ok":false,"active":false})),
@@ -405,10 +413,15 @@ fn control(
                 serde_json::from_value(opts.clone())
                     .map_err(|_| "WALLPAPER_GLASS_GEOMETRY_INVALID")?,
             ),
-            "pointer" => Event::Pointer(
-                opts["xUnit"].as_f64().unwrap_or_default(),
-                opts["yUnit"].as_f64().unwrap_or_default(),
-            ),
+            "pointer" => {
+                let unit = |key: &str| {
+                    opts[key]
+                        .as_u64()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .ok_or("WALLPAPER_POINTER_INVALID")
+                };
+                Event::Pointer(unit("xUnit")?, unit("yUnit")?)
+            }
             _ => Event::Realign,
         };
         let ok = host.send(event);
@@ -434,10 +447,17 @@ fn control(
             }
             let ready = opts["ok"] == true;
             if let Some(scene) = active.as_mut() {
-                scene.ready = ready;
                 if ready && !scene.muted {
-                    scene.muted = mute(&scene.exe, &scene.title, &scene.properties);
+                    // Give a cold engine one longer acknowledgement window.
+                    // Never confirm a scene with unverified audio suppression.
+                    scene.muted = mute(&scene.exe, &scene.title, &scene.properties, 3500);
+                    if !scene.muted {
+                        drop(active.take());
+                        return Ok(json!({"ok":false,"accepted":false,"captureReady":false,
+                            "error":"WALLPAPER_ENGINE_AUDIO_SUPPRESSION_FAILED"}));
+                    }
                 }
+                scene.ready = ready;
             }
             if !ready {
                 drop(active.take());
@@ -478,11 +498,12 @@ fn control(
     )
     .map_err(|_| "无效项目")?;
     let properties = mineradio_win_native::wallpaper_library::silent_properties(&project);
+    let needs_alias = mineradio_win_native::silent_scene::needs_package_alias(&file, &project);
     let session = format!("{:024x}", rand::random::<u128>() >> 32);
     let title = format!("Mineradio-Scene-{session}");
     let (exe, stage) = std::thread::scope(|scope| {
         let verify = scope.spawn(|| verified_engine(api));
-        let dir = crate::trial::scene_cache(&core.paths);
+        let dir = core.cache.scenes(&core.paths);
         let stage = fs::create_dir_all(&dir)
             .and_then(|_| {
                 mineradio_win_native::silent_scene::Staged::create(
@@ -501,6 +522,9 @@ fn control(
         )
     });
     let exe = exe?;
+    if needs_alias && stage.is_none() {
+        return Err("WALLPAPER_ENGINE_SILENT_STAGE_FAILED".into());
+    }
     let manifest = stage.as_ref().map(|s| s.project()).unwrap_or(manifest);
     let width = opts["width"]
         .as_u64()
@@ -546,7 +570,7 @@ fn control(
         .map_err(|e| e.to_string())?;
     // Overlap the first mute attempt with native window discovery.
     let (host, native, early_ok) = std::thread::scope(|scope| {
-        let early = scope.spawn(|| mute(&exe, &title, &properties));
+        let early = scope.spawn(|| mute(&exe, &title, &properties, 120));
         #[cfg(windows)]
         let host = mineradio_win_native::dwm_surface::host::Host::launch(
             parent,
@@ -566,7 +590,7 @@ fn control(
     // A launch command can exit successfully before the window exists.
     // Reapply mute once the target is actually ready.
     let muted = if native {
-        mute(&exe, &title, &properties)
+        mute(&exe, &title, &properties, 120)
     } else {
         early_ok
     };
@@ -592,23 +616,26 @@ fn control(
     Ok(status)
 }
 
-fn mute(exe: &Path, title: &str, properties: &Value) -> bool {
-    let Ok(mut child) = std::process::Command::new(exe)
-        .args([
-            "-control",
-            "applyProperties",
-            "-properties",
-            &format!("RAW~({properties})~END"),
-            "-location",
-            title,
-        ])
-        .spawn()
-    else {
+fn mute(exe: &Path, title: &str, properties: &Value, timeout_ms: u32) -> bool {
+    let mut command = std::process::Command::new(exe);
+    command.args(["-control", "applyProperties", "-properties"]);
+    // WE parses this block from the original Windows command line. Ordinary
+    // argv quoting escapes JSON quotes. Only the filtered silent_properties
+    // object goes through raw_arg, never a path or general project text.
+    let raw = format!("RAW~({properties})~END");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.raw_arg(raw);
+    }
+    #[cfg(not(windows))]
+    command.arg(raw);
+    let Ok(mut child) = command.args(["-location", title]).spawn() else {
         return false;
     };
     // The command continues to run after the handle closes. Bound how
     // long the visual transition waits for each acknowledgement.
-    for _ in 0..12 {
+    for _ in 0..timeout_ms.div_ceil(10) {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
@@ -618,8 +645,25 @@ fn mute(exe: &Path, title: &str, properties: &Value) -> bool {
     false
 }
 
-pub fn desktop_status(mode: &mineradio_win_native::DesktopModeState) -> Value {
-    json!({"enabled":mode.active,"active":mode.active,"mode":mode.mode,"interactive":mode.interactive,"desktopIconsVisible":mode.icons_visible,"softwareInteractionLocked":mode.software_locked,"supported":cfg!(windows)})
+pub fn desktop_status(win: &WebviewWindow, mode: &mineradio_win_native::DesktopModeState) -> Value {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let mut status = json!({"enabled":mode.active,"active":mode.active,"attaching":false,
+        "mode":mode.mode,"interactive":mode.interactive,"desktopIconsVisible":mode.icons_visible,
+        "softwareInteractionLocked":mode.software_locked,"supported":cfg!(windows),
+        "escapeShortcutRegistered":mode.active && win.app_handle().global_shortcut().is_registered("Escape")});
+    if mode.active
+        && let Ok(Some(m)) = win.current_monitor()
+    {
+        let area = m.work_area();
+        let scale = m.scale_factor();
+        let rect = |position: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>| {
+            json!({"x":position.x as f64 / scale, "y":position.y as f64 / scale,
+                "width":size.width as f64 / scale, "height":size.height as f64 / scale})
+        };
+        status["bounds"] = rect(*m.position(), *m.size());
+        status["workArea"] = rect(area.position, area.size);
+    }
+    status
 }
 pub fn track_desktop(win: WebviewWindow) {
     #[cfg(windows)]

@@ -4,10 +4,8 @@ var floatGroup = null;
 var floatPositionsArr = null, floatBaseArr = null, floatPhaseArr = null, floatColorArr = null;
 
 function createFloatLayer() {
-  fx.floatLayer = false;
-  uniforms.uFloatAlpha.value = 0;
-  if (floatGroup) destroyFloatLayer();
-  return;
+  if (!fx.floatLayer) return;
+  uniforms.uFloatAlpha.value = 1;
   if (floatGroup) return;
   var fgeo = new THREE.BufferGeometry();
   floatPositionsArr = new Float32Array(FLOAT_COUNT * 3);
@@ -109,10 +107,12 @@ void main(){
   scene.add(floatGroup);
 }
 function destroyFloatLayer() {
+  uniforms.uFloatAlpha.value = 0;
   if (!floatGroup) return;
   scene.remove(floatGroup);
   floatGroup.geometry.dispose(); floatGroup.material.dispose();
   floatGroup = null;
+  floatPositionsArr = floatBaseArr = floatPhaseArr = floatColorArr = null;
 }
 
 // ============================================================

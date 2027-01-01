@@ -1110,6 +1110,9 @@ function updateDesktopWallpaperRuntimeControls(status) {
     toggle.title = !supported
       ? '当前系统不支持完整桌面模式'
       : (attaching ? '正在切换完整桌面模式' : '把完整 Mineradio 放到 Windows 桌面；右上角控制器可显示或隐藏桌面图标，Esc 退出');
+    if (status.enabled && status.escapeShortcutRegistered === false) {
+      toggle.title = '全局 Esc 被占用，可在播放器内按 Esc 或从托盘显示播放器退出';
+    }
   }
   var opacity = document.getElementById('fx-wallpaperopacity');
   if (opacity) opacity.disabled = !supported;

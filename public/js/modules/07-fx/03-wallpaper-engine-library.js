@@ -1387,7 +1387,7 @@ async function startWallpaperEngineExternalBackground(item, token) {
       || dwmAcknowledgement.captureReady !== true) {
       if (api.__tauriBridge) {
         await stopWallpaperEngineNativeSession(sessionId);
-        throw new Error('WALLPAPER_ENGINE_DWM_SURFACE_FAILED');
+        throw new Error(dwmAcknowledgement && dwmAcknowledgement.error || 'WALLPAPER_ENGINE_DWM_SURFACE_FAILED');
       }
       wallpaperEngineRuntimeError = String(dwmAcknowledgement && dwmAcknowledgement.error
         || 'WALLPAPER_ENGINE_DWM_SURFACE_FAILED');
@@ -1464,6 +1464,7 @@ function wallpaperEngineRuntimeErrorText(error) {
   if (/WALLPAPER_ENGINE_CONTROL_FAILED/.test(code)) return 'WE 场景控制暂时未就绪，请稍后重试';
   if (/WALLPAPER_ENGINE_WINDOW_TIMEOUT/.test(code)) return 'WE 场景窗口启动超时';
   if (/WALLPAPER_ENGINE_CAPTURE_UNAVAILABLE|WALLPAPER_CAPTURE_UNSUPPORTED/.test(code)) return '当前系统不支持实时窗口捕获';
+  if (/WALLPAPER_ENGINE_AUDIO_SUPPRESSION_FAILED/.test(code)) return '未能确认壁纸静音，已停止外部场景';
   if (/InvalidStateError/.test(code)) return 'WE 实时画面连接需要 Mineradio 保持在前台';
   if (/NotAllowedError|Permission denied|PermissionDismissed/i.test(code)) return 'WE 实时画面捕获权限被拒绝';
   if (/NotReadableError/.test(code)) return 'WE 实时捕获通道暂时忙，已清理本次会话；请再次点击重连';

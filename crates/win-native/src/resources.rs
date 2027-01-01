@@ -4,6 +4,23 @@ use std::{
     path::{Path, PathBuf},
 };
 const MB: u64 = 1048576;
+
+#[cfg(windows)]
+pub fn display_fps(device: &str) -> Option<u32> {
+    use windows::{
+        Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW},
+        core::PCWSTR,
+    };
+    let name: Vec<u16> = device.encode_utf16().chain([0]).collect();
+    let mut mode = DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    // Tauri's Windows monitor name is the GDI device name from MONITORINFOEX.
+    let found =
+        unsafe { EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) };
+    (found.as_bool() && mode.dmDisplayFrequency > 1).then(|| mode.dmDisplayFrequency.clamp(24, 240))
+}
 fn allowed(namespace: &str, path: &str) -> bool {
     if path.len() > 1024
         || path
@@ -75,7 +92,10 @@ impl Resources {
         if data.len() as u64 != len {
             return Err("SCENE_READ_FAILED".into());
         }
-        if path.to_ascii_lowercase().ends_with(".pkg") {
+        if file
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pkg") || ext.eq_ignore_ascii_case("pak"))
+        {
             crate::silent_scene::mute_in_memory(&mut data);
         }
         Ok(data)

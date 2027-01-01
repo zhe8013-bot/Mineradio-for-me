@@ -19,16 +19,17 @@ test('Tauri command permissions use generated slugs and isolate overlay', () => 
   const overlay = JSON.parse(read('capabilities/lyrics.json'));
   const commands = [...read('build.rs').matchAll(/"([a-z_]+)",/g)].map(match => match[1]);
   assert.ok(commands.length > 30);
-  assert.deepEqual(overlay.permissions, ['allow-move-lyrics']);
+  assert.deepEqual(overlay.permissions, ['allow-move-lyrics', 'allow-lyrics-pointer-capture']);
   for (const command of commands) {
     const permission = 'allow-' + command.replaceAll('_', '-');
-    const scope = command === 'move_lyrics' ? overlay :
+    const scope = ['move_lyrics', 'lyrics_pointer_capture'].includes(command) ? overlay :
       command === 'passport_reply' ? JSON.parse(read('capabilities/passport.json')) : main;
     if (command === 'passport_reply') {
       assert.deepEqual(scope.windows, ['passport']);
       assert.equal(main.permissions.includes('allow-passport-reply'), false);
     }
     assert.ok(scope.permissions.includes(permission), permission);
+    if (scope === overlay) assert.equal(main.permissions.includes(permission), false);
     assert.ok(read('src/lib.rs').includes(command + ','), command);
   }
 });
@@ -52,6 +53,146 @@ test('Tauri imports restore usable local keys and refresh playlist summaries', a
   assert.equal(typeof api.openNeteaseMusicLogin, 'function');
   assert.equal(typeof api.importJsonFile, "function");
   assert.equal(typeof api.exportJsonFile, "function");
+});
+
+test('desktop lyric frames preserve drag, font and beat map while the window loads', async () => {
+  const calls = [];
+  let channel;
+  let release;
+  const window = { addEventListener() {}, dispatchEvent() {}, __TAURI_INTERNALS__: { invoke: async (cmd, args) => {
+    assert.equal(cmd, 'desktop_lyrics');
+    calls.push(args);
+    if (calls.length === 1) await new Promise(resolve => { release = resolve; });
+  } } };
+  window.top = window;
+  vm.runInNewContext(script, { window, CustomEvent: class {}, BroadcastChannel: class { constructor() { channel = this; } } });
+  const send = window.desktopWindow.updateDesktopLyrics;
+  const frame = { enabled: true, y: 0.7, beatMapKey: 'song', customFont: { id: 'test' } };
+  const first = send(frame);
+  await send({ ...frame, customFont: { id: 'test', dataUrl: 'fixture' }, beatMap: [1, 2] });
+  await send({ ...frame, text: 'latest' });
+  release();
+  await first;
+  assert.equal(calls[0].reposition, true);
+  assert.equal(calls[1].reposition, false);
+  assert.equal(calls[1].payload.customFont.dataUrl, 'fixture');
+  assert.deepEqual(calls[1].payload.beatMap, [1, 2]);
+  await send({ ...frame, text: 'new line' });
+  assert.equal(calls.at(-1).payload.customFont.dataUrl, undefined);
+  channel.onmessage({ data: { event: 'ready' } });
+  await new Promise(setImmediate);
+  assert.equal(calls.at(-1).payload.text, 'new line');
+  assert.equal(calls.at(-1).payload.customFont.dataUrl, 'fixture');
+  await send({ ...frame, y: 0.2, customFont: null, beatMapKey: 'other' });
+  assert.equal(calls.at(-1).reposition, true);
+  channel.onmessage({ data: { event: 'ready' } });
+  await new Promise(setImmediate);
+  assert.equal(calls.at(-1).payload.beatMap, undefined);
+  assert.equal(calls.at(-1).payload.customFont, null);
+  channel.onmessage({ data: { event: 'desktop-lyrics-enabled-state', detail: { enabled: false } } });
+  assert.equal(calls.at(-1).payload.enabled, false);
+});
+
+test('click-through lyrics only toggle for a middle press over the lyrics', async () => {
+  const window = { __TAURI_INTERNALS__: { invoke: async (cmd, args) => ({ cmd, active: args.active }) } };
+  vm.runInNewContext(read('src/lyrics.js'), { window, BroadcastChannel: class {} });
+  const overlay = window.desktopOverlay;
+  await overlay.setLyricsHotBounds({ left: 20, right: 300, top: 80, bottom: 120 });
+  const toggles = [];
+  overlay.onLyricsPointer((point, toggle) => { if (toggle) toggles.push(point.clientX); });
+  window.__mineradioLyricsPointer([70, 45], true);
+  window.__mineradioLyricsPointer([90, 90], false);
+  window.__mineradioLyricsPointer([100, 90], true);
+  window.__mineradioLyricsPointer(null, true);
+  assert.deepEqual(toggles, [100]);
+  assert.deepEqual(await overlay.setLyricsPointerCapture(false), {cmd: 'lyrics_pointer_capture', active: false});
+});
+
+function playlistRenderer() {
+  const context = vm.createContext({
+    window: {}, document: { getElementById: () => ({ addEventListener() {} }) },
+    PLAYLIST_DETAIL_INITIAL_RENDER: 2, PLAYLIST_DETAIL_BATCH_SIZE: 2,
+    console, setTimeout, clearTimeout, playMode: 'list', cloneSong: song => ({ ...song }),
+    safeRenderQueuePanel() {}, rebuildUserPlaylistsFromCatalog() {}
+  });
+  for (const file of ['00-built-in-playlists', '02-playlist-detail', '03-podcast-playlist-loaders']) {
+    vm.runInContext(read('../public/js/modules/06-lyrics/' + file + '.js'), context);
+  }
+  context.renderPlaylistPanelDetailRows = () => {};
+  return context;
+}
+
+test('removing a track from a partial built-in playlist leaves later rows reachable', async () => {
+  const ctx = playlistRenderer();
+  const tracks = [1, 2, 3, 4].map(id => ({ id }));
+  ctx.window.desktopWindow = bridge(async (command, args) => {
+    if (command === 'built_in_playlist_remove_track') {
+      tracks.splice(args.index, 1);
+      return { ok: true };
+    }
+    if (command === 'built_in_playlists_list') return { playlists: [{id:'p',trackCount:tracks.length}] };
+    assert.equal(command, 'built_in_playlist_page');
+    assert.equal(args.options.offset, 1);
+    return { ok: true, tracks: tracks.slice(1), total:3, hasMore:false, nextOffset:3 };
+  });
+  const st = Object.assign(ctx.playlistPanelDetailState, {
+    key:'mineradio:p', tracks:tracks.slice(0,2), total:4, hasMore:true, nextOffset:2
+  });
+  await ctx.removeTrackFromBuiltInPlaylist('p', 0);
+  assert.equal(st.hasMore, true);
+  assert.equal(st.total, 3);
+  assert.equal(await ctx.loadMorePlaylistPanelDetailTracks('scroll'), true);
+  assert.deepEqual(st.tracks.map(row => row.id), [2, 3, 4]);
+  assert.equal(st.hasMore, false);
+});
+
+test('opaque Qishui cursors survive scrolling and queue hydration', async () => {
+  const ctx = playlistRenderer();
+  const cursor = '9007199254740993+/=';
+  ctx.apiJson = async path => {
+    assert.equal(new URL(path, 'http://localhost').searchParams.get('cursor'), cursor);
+    return { tracks:[{id:'b'}], nextOffset:2, nextCursor:'next', hasMore:true };
+  };
+  const st = Object.assign(ctx.playlistPanelDetailState, {
+    key:'qishui:p', tracks:[{id:'a'}], total:3, hasMore:true, nextOffset:1, nextCursor:cursor
+  });
+  assert.equal(await ctx.loadMorePlaylistPanelDetailTracks('scroll'), true);
+  assert.equal(st.nextCursor, 'next');
+  ctx.playQueue = [{id:'a'}];
+  ctx.queueHydrationState = {token:1,active:true,queueRef:ctx.playQueue,provider:'qishui',
+    sourceId:'p',playlistId:'qishui:p',nextOffset:1,nextCursor:cursor};
+  assert.equal(await ctx.hydratePlaylistQueueNextPage('test'), true);
+  assert.equal(ctx.playQueue[1].id,'b');
+  assert.equal(ctx.queueHydrationState.nextCursor, 'next');
+});
+
+test('playlist catalog follows hasMore without a total and stops on a repeated page', async () => {
+  const source = read('../public/js/modules/06-lyrics/01-playlist-panel-shell.js');
+  for (const provider of ['netease', 'qq', 'qishui']) {
+    const state = { hasMore: true, nextOffset: 0, loaded: 0 };
+    const requests = [];
+    const ctx = vm.createContext({
+      PLAYLIST_CATALOG_FIRST_PAGE_SIZE: 1, PLAYLIST_CATALOG_BACKGROUND_PAGE_SIZE: 2,
+      playlistCatalogSyncState: { token: 1, providers: { [provider]: state } },
+      loginStatus: {loggedIn:true}, qqLoginStatus: {loggedIn:true}, qishuiLoginStatus: {loggedIn:true},
+      isPlaylistPanelVisibleForRender: () => false, console,
+      apiJson: async path => {
+        requests.push(new URL(path, 'http://localhost').searchParams);
+        return {playlists:[{id:Math.min(2,requests.length)}],hasMore:true,nextCursor:'a+b'};
+      }
+    });
+    vm.runInContext(source.slice(source.indexOf('function playlistCatalogProviderArray('),
+      source.indexOf('function playlistCatalogHasPendingPages(')), ctx);
+    ctx.rebuildUserPlaylistsFromCatalog = () => {};
+    await ctx.loadPlaylistCatalogProviderPage(provider);
+    assert.equal(state.hasMore, true);
+    await ctx.loadPlaylistCatalogProviderPage(provider);
+    assert.equal(requests[1].get('offset'), '1');
+    if (provider === 'qishui') assert.equal(requests[1].get('cursor'), 'a+b');
+    assert.equal(state.loaded, 2);
+    await ctx.loadPlaylistCatalogProviderPage(provider);
+    assert.equal(state.hasMore, false);
+  }
 });
 
 test('desktop services route through scoped native commands', async () => {
@@ -192,6 +333,14 @@ test('Tauri DWM reuses the verified scene for controls without a picker or brows
   await ctx.startWallpaperEngineNativeBackground(item,7);
   assert.equal(fallback,1);
   assert.equal(mediaRequests,0);
+  mode = 'dwm-thumbnail';
+  api.reportWallpaperEngineCaptureResult = async () => ({
+    ok: false, accepted: false, captureReady: false, error: 'WALLPAPER_ENGINE_AUDIO_SUPPRESSION_FAILED'
+  });
+  await ctx.startWallpaperEngineNativeBackground(item,7);
+  assert.equal(fallback,2, 'an unconfirmed mute must fall back to the silent embedded renderer');
+  assert.equal(calls.at(-1).action, 'stop');
+  assert.equal(calls.at(-1).options.sessionId, sessionId);
 });
 
 test('a late fullscreen reply cannot overwrite a newer windowed restore', async () => {

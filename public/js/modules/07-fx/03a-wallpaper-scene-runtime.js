@@ -153,7 +153,7 @@ function syncWallpaperSceneRendering(refreshDisplay) {
   window.desktopWindow.wallpaperSceneResources({ action: 'display' }).then(function (result) {
     if (result.ok) current.displayFps = result.displayFps;
     send();
-  }).catch(function () {});
+  }).catch(send);
 }
 
 (function bindWallpaperSceneInput() {

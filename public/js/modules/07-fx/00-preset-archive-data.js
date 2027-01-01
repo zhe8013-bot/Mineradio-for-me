@@ -750,6 +750,8 @@ function applyFxArchiveSnapshot(snapshot) {
   applyWallpaperModeState(true);
   updateRenderPowerClasses();
   applyRendererPowerMode();
+  if (typeof wakeMainLoopFromBackground === 'function') wakeMainLoopFromBackground();
+  if (typeof configureMemoryReductFromFx === 'function') configureMemoryReductFromFx('archive', false);
   saveLyricLayout({ user: true, reason: 'archiveApply' });
   return true;
 }

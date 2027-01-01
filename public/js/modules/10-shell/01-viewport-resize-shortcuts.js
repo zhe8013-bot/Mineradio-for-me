@@ -21,7 +21,12 @@ window.addEventListener('resize', function () {
 });
 document.addEventListener('keydown', function (e) {
   if (isTypingTarget(e.target)) return;
+  var hotkeyModal = document.getElementById('hotkey-modal');
+  if (hotkeyCaptureState || (hotkeyModal && hotkeyModal.classList.contains('show'))) return;
   if (handleConfiguredLocalHotkey(e)) return;
+  // A modified key that failed global registration must not fall through
+  // to the unmodified Space, arrows or F shortcuts.
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
   if (shouldSuppressDefaultConfiguredHotkey(e)) return;
   if (e.code === 'Space') {
     e.preventDefault();

@@ -171,7 +171,15 @@ fn native(old: &Path, new: &Path) -> io::Result<()> {
         for value in array(wp, key) {
             if let Some(s) = value.as_str() {
                 let p = Path::new(s);
-                let Some(root) = (if is_file { p.parent() } else { Some(p) }) else {
+                // A package selection overrides the default scene in its directory.
+                let package = p.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("pkg") || ext.eq_ignore_ascii_case("pak")
+                });
+                let Some(root) = (if is_file && !package {
+                    p.parent()
+                } else {
+                    Some(p)
+                }) else {
                     continue;
                 };
                 if root.is_absolute() && root.parent().is_some() {
@@ -599,7 +607,7 @@ mod tests {
         write(
             &old,
             "wallpaper-engine-library.json",
-            json!({"manualRoots":[old.join("wall")],"manualProjectFiles":[old.join("scene/project.json")]}),
+            json!({"manualRoots":[old.join("wall")],"manualProjectFiles":[old.join("scene/project.json"),old.join("another/custom.pak")]}),
         );
         write(
             &old,
@@ -634,7 +642,11 @@ mod tests {
         assert!(!new.join(".other").exists());
         assert_eq!(
             read(&new.join("wallpaper-folders.json")).unwrap(),
-            json!([old.join("wall"), old.join("scene")])
+            json!([
+                old.join("wall"),
+                old.join("scene"),
+                old.join("another/custom.pak")
+            ])
         );
         assert_eq!(
             read(&new.join("listen-sync-journal.json")).unwrap(),

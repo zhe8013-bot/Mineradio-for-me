@@ -1,4 +1,5 @@
 pub(crate) mod platforms;
+mod playlist;
 mod radio;
 use super::{ServerState, map_netease_song};
 use axum::{
@@ -34,6 +35,7 @@ pub(super) fn routes() -> Router<Arc<ServerState>> {
         .route("/api/song/comments/like", post(change))
         .route("/api/song/like", post(change))
         .route("/api/playlist/subscribe", post(change))
+        .route("/api/playlist/tracks", get(playlist::tracks))
         .route("/api/album/subscribe", post(change))
         .route("/api/playlist/create", post(change))
         .route("/api/playlist/add-song", post(change))
@@ -104,6 +106,31 @@ fn param<'a>(q: &'a Params, keys: &[&str]) -> Result<&'a str, Failure> {
                 .filter(|s| !s.is_empty() && s.len() <= 512)
         })
         .ok_or(INVALID)
+}
+// A renderer batch can be 200 numeric IDs or 50 full-length file hashes.
+// Apply limits per entry, not the 512-byte limit for a single query value.
+fn batch_ids<'a>(q: &'a Params, keys: &[&str], max: usize) -> Result<Vec<&'a str>, Failure> {
+    let raw = keys
+        .iter()
+        .filter_map(|key| q.get(*key))
+        .find(|v| !v.trim().is_empty())
+        .ok_or(INVALID)?;
+    let ids: Vec<_> = raw.split(',').map(str::trim).take(max + 1).collect();
+    if ids.len() > max || ids.iter().any(|id| id.is_empty() || id.len() > 128) {
+        return Err(INVALID);
+    }
+    Ok(ids)
+}
+
+#[test]
+fn accepts_renderer_like_batches_without_relaxing_single_params() {
+    for (key, count, len) in [("ids", 200, 10), ("ids", 40, 19), ("hashes", 50, 32)] {
+        let mut q = Params::from([(key.to_string(), vec!["1".repeat(len); count].join(","))]);
+        assert!(param(&q, &[key]).is_err());
+        assert_eq!(batch_ids(&q, &[key], count).unwrap().len(), count);
+        q.get_mut(key).unwrap().push_str(",2");
+        assert!(batch_ids(&q, &[key], count).is_err());
+    }
 }
 fn number(q: &Params, key: &str, default: u32) -> u32 {
     q.get(key).and_then(|s| s.parse().ok()).unwrap_or(default)
@@ -506,8 +533,8 @@ async fn account(
             json!({"loggedIn":true,"userId":uid,"playlists":playlists,"hasMore":more,"more":more,"offset":offset,"nextOffset":offset as usize+playlists.len()}),
         ));
     }
-    let ids = param(&q, &["ids", "id"])?
-        .split(',')
+    let ids = batch_ids(&q, &["ids", "id"], 200)?
+        .into_iter()
         .map(numeric)
         .collect::<Result<Vec<_>, _>>()?;
     let mut set = std::collections::HashSet::new();

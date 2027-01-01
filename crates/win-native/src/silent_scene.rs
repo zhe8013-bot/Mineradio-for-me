@@ -90,10 +90,26 @@ pub fn mute_in_memory(package: &mut [u8]) {
         package[range].copy_from_slice(&replacement);
     }
 }
-pub struct Staged(PathBuf);
+pub struct Staged {
+    directory: PathBuf,
+    package: PathBuf,
+}
+
+fn manifest_package(project: &Value) -> Option<&str> {
+    let file = project["file"].as_str()?.rsplit(['/', '\\']).next()?;
+    let extension = file.rsplit_once('.')?.1;
+    (extension.eq_ignore_ascii_case("pkg") || extension.eq_ignore_ascii_case("pak")).then_some(file)
+}
+
+pub fn needs_package_alias(path: &Path, project: &Value) -> bool {
+    let file = manifest_package(project).unwrap_or("scene.pkg");
+    !path
+        .file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case(file))
+}
 impl Staged {
     pub fn project(&self) -> PathBuf {
-        self.0.join("project.json")
+        self.directory.join("project.json")
     }
     pub fn create(
         dir: PathBuf,
@@ -110,12 +126,11 @@ impl Staged {
             io::BufReader::with_capacity(32768, &mut source),
             size as usize,
             8 * 1024 * 1024,
-        )
-        .ok_or(io::ErrorKind::InvalidData)?;
-        source.seek(SeekFrom::Start(range.start as u64))?;
-        let mut data = vec![0; range.len()];
-        source.read_exact(&mut data)?;
-        let mut changed = false;
+        );
+        // A hand-picked .pak can differ from the package implied by
+        // project.json. Make the selected file the staged scene in that case,
+        // even when there are no editable audio objects.
+        let mut changed = needs_package_alias(path, &project);
         if let Some(props) = project
             .pointer_mut("/general/properties")
             .and_then(Value::as_object_mut)
@@ -130,26 +145,45 @@ impl Staged {
                 }
             }
         }
-        let replacement = patch(&data);
+        let replacement = if let Some(range) = range {
+            source.seek(SeekFrom::Start(range.start as u64))?;
+            let mut data = vec![0; range.len()];
+            source.read_exact(&mut data)?;
+            patch(&data).map(|bytes| (range.start, bytes))
+        } else {
+            None
+        };
         if !changed && replacement.is_none() {
             return Err(io::ErrorKind::Unsupported.into());
         }
+        // Keep a declared .pak filename, but never recreate manifest directories.
+        let name = match manifest_package(&project) {
+            Some(file)
+                if file.len() <= 180
+                    && file
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_. -".contains(&b)) =>
+            {
+                file
+            }
+            _ => "scene.pkg",
+        };
         fs::create_dir(&dir)?;
-        let stage = Self(dir);
-        let mut out = fs::File::create_new(stage.0.join("scene.pkg"))?;
+        let stage = Self {
+            package: dir.join(name),
+            directory: dir,
+        };
+        if manifest_package(&project).is_some() {
+            project["file"] = name.into();
+        }
+        let mut out = fs::File::create_new(&stage.package)?;
         source.rewind()?;
         if io::copy(&mut source.take(size), &mut out)? != size {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        if let Some(bytes) = replacement {
-            out.seek(SeekFrom::Start(range.start as u64))?;
+        if let Some((start, bytes)) = replacement {
+            out.seek(SeekFrom::Start(start as u64))?;
             out.write_all(&bytes)?;
-        }
-        if project["file"]
-            .as_str()
-            .is_some_and(|s| s.to_lowercase().ends_with(".pkg"))
-        {
-            project["file"] = "scene.pkg".into();
         }
         fs::File::create_new(stage.project())?.write_all(project.to_string().as_bytes())?;
         Ok(stage)
@@ -158,8 +192,8 @@ impl Staged {
 impl Drop for Staged {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.project());
-        let _ = fs::remove_file(self.0.join("scene.pkg"));
-        let _ = fs::remove_dir(&self.0);
+        let _ = fs::remove_file(&self.package);
+        let _ = fs::remove_dir(&self.directory);
     }
 }
 #[test]
@@ -208,7 +242,9 @@ fn only_scene_json_changes_and_source_is_preserved() {
         &Value::Null,
     )
     .unwrap();
-    assert_eq!(fs::read(root.join("copy/scene.pkg")).unwrap(), data);
+    let manifest: Value = serde_json::from_slice(&fs::read(stage.project()).unwrap()).unwrap();
+    assert_eq!(manifest["file"], "input.pkg");
+    assert_eq!(fs::read(root.join("copy/input.pkg")).unwrap(), data);
     drop(stage);
     assert!(!root.join("copy").exists());
     assert_eq!(fs::read(&file).unwrap(), original);

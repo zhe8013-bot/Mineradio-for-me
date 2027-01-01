@@ -1,8 +1,6 @@
 use crate::desktop_core::DesktopCore;
-use mineradio_core_types::atomic_write_json;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::{fs, sync::Arc};
+use std::sync::Arc;
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -46,30 +44,66 @@ pub async fn lyric_cache(
     key: String,
     payload: Option<Value>,
 ) -> Result<Value, String> {
-    if key.is_empty() || key.len() > 4096 {
-        return Err("INVALID_KEY".into());
-    }
-    let file = cache_root(&state.paths)
-        .map(|p| p.join("lyrics"))
-        .unwrap_or_else(|| state.paths.lyric_cache_dir())
-        .join(format!("{:x}.json", Sha256::digest(key.as_bytes())));
-    if let Some(value) = payload {
-        if !value.is_object() || value.to_string().len() > 2 * 1024 * 1024 {
-            return Err("INVALID_LYRIC".into());
-        }
-        atomic_write_json(&file, &value).map_err(|e| e.to_string())?;
-        return Ok(json!({"ok":true}));
-    }
-    let cached = fs::read(file)
-        .ok()
-        .and_then(|s| serde_json::from_slice::<Value>(&s).ok());
-    Ok(json!({"ok":true,"hit":cached.is_some(),"payload":cached}))
+    let core = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.cache.lyric(&core.paths, &key, payload))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
+fn send_hotkey(main: &WebviewWindow, action: &str) {
+    let event = json!({"action":action});
+    let _ = main.eval(format!(
+        "window.dispatchEvent(new CustomEvent('mineradio:global-hotkey',{{detail:{event}}}))"
+    ));
+}
+
+// Explorer can own keyboard focus while we are embedded. Escape must work
+// even when the WebView is locked or the mouse is over the desktop icons.
+pub fn sync_desktop_escape(win: &WebviewWindow, active: bool) -> bool {
+    let shortcuts = win.app_handle().global_shortcut();
+    let assigned = win
+        .state::<Arc<DesktopCore>>()
+        .escape_action
+        .lock()
+        .unwrap()
+        .is_some();
+    let registered = shortcuts.is_registered("Escape");
+    if !active && !assigned {
+        if registered {
+            let _ = shortcuts.unregister("Escape");
+        }
+        return false;
+    }
+    registered
+        || shortcuts
+            .on_shortcut("Escape", |app, _, event| {
+                if event.state != ShortcutState::Pressed {
+                    return;
+                }
+                let Some(main) = app.get_webview_window("main") else {
+                    return;
+                };
+                let core = main.state::<Arc<DesktopCore>>();
+                let embedded = core.workerw.lock().unwrap().state().active;
+                if embedded {
+                    show_player(&main);
+                } else if let Some(action) = core.escape_action.lock().unwrap().clone() {
+                    send_hotkey(&main, &action);
+                }
+            })
+            .is_ok()
+}
+
+// Keep replacement on the UI thread together with embed/detach. Concurrent
+// unregister_all calls used to remove bindings installed by a newer request.
 #[tauri::command]
-pub async fn global_hotkeys(win: WebviewWindow, bindings: Vec<Value>) -> Result<Value, String> {
+pub fn global_hotkeys(win: WebviewWindow, bindings: Vec<Value>) -> Result<Value, String> {
     let shortcuts = win.app_handle().global_shortcut();
     shortcuts.unregister_all().map_err(|e| e.to_string())?;
+    let core = win.state::<Arc<DesktopCore>>();
+    let embedded = core.workerw.lock().unwrap().state().active;
+    *core.escape_action.lock().unwrap() = None;
     let mut results = vec![];
     for binding in bindings.iter().take(64) {
         let Some(key) = binding["accelerator"].as_str() else {
@@ -78,27 +112,50 @@ pub async fn global_hotkeys(win: WebviewWindow, bindings: Vec<Value>) -> Result<
         let Some(action) = binding["action"].as_str() else {
             continue;
         };
-        let event = json!({"action":action});
-        let ok=shortcuts.on_shortcut(key,move |app,_,e|{
-            if e.state==ShortcutState::Pressed && let Some(main)=app.get_webview_window("main"){
-                let _=main.eval(format!("window.dispatchEvent(new CustomEvent('mineradio:global-hotkey',{{detail:{event}}}))"));
-            }
-        }).is_ok();
-        results.push(json!({"action":action,"ok":ok,"registered":ok,"accelerator":key}));
+        let ok = if key.eq_ignore_ascii_case("Escape") || key.eq_ignore_ascii_case("Esc") {
+            *core.escape_action.lock().unwrap() = Some(action.to_string());
+            sync_desktop_escape(&win, embedded)
+        } else {
+            let action = action.to_owned();
+            shortcuts
+                .on_shortcut(key, move |app, _, event| {
+                    if event.state == ShortcutState::Pressed
+                        && let Some(main) = app.get_webview_window("main")
+                    {
+                        send_hotkey(&main, &action);
+                    }
+                })
+                .is_ok()
+        };
+        let mut result = json!({"action":action,"ok":ok,"registered":ok,"accelerator":key});
+        if !ok {
+            result["conflict"] = json!({"sourceName":if key.parse::<tauri_plugin_global_shortcut::Shortcut>().is_err() {
+                "不支持该按键"
+            } else { "系统 / 其他软件" }});
+        }
+        results.push(result);
     }
-    Ok(json!({"ok":true,"results":results}))
+    let escape = sync_desktop_escape(&win, embedded);
+    Ok(
+        json!({"ok":results.iter().all(|r|r["ok"]==true),"results":results,"escapeShortcutRegistered":escape}),
+    )
 }
 
 #[tauri::command]
-pub async fn desktop_lyrics(win: WebviewWindow, payload: Value) -> Result<Value, String> {
+pub async fn desktop_lyrics(
+    win: WebviewWindow,
+    payload: Value,
+    reposition: Option<bool>,
+) -> Result<Value, String> {
     let enabled = payload["enabled"].as_bool().unwrap_or(false);
     let current = win.get_webview_window("lyrics");
     if !enabled {
         if let Some(overlay) = current {
-            let _ = overlay.destroy();
+            overlay.destroy().map_err(|e| e.to_string())?;
         }
         return Ok(json!({"ok":true,"enabled":false}));
     }
+    let creating = current.is_none();
     let overlay = if let Some(overlay) = current {
         overlay
     } else {
@@ -108,9 +165,9 @@ pub async fn desktop_lyrics(win: WebviewWindow, payload: Value) -> Result<Value,
             .join("/desktop-lyrics.html")
             .map_err(|e| e.to_string())?;
         let origin = url.origin();
-        let monitor = win.current_monitor().ok().flatten();
-        let mut builder =
+        let builder =
             WebviewWindowBuilder::new(win.app_handle(), "lyrics", WebviewUrl::External(url))
+                .additional_browser_args(&win.state::<Arc<DesktopCore>>().cache.browser_args())
                 .data_directory(
                     win.state::<Arc<DesktopCore>>()
                         .paths
@@ -125,20 +182,43 @@ pub async fn desktop_lyrics(win: WebviewWindow, payload: Value) -> Result<Value,
                 .decorations(false)
                 .always_on_top(true)
                 .skip_taskbar(true)
+                .visible(false)
                 .focused(false)
                 .resizable(false)
                 .inner_size(1000., 200.);
-        if let Some(m) = monitor {
-            let scale = m.scale_factor();
-            let width = m.size().width as f64 / scale;
-            builder = builder.inner_size(width * 0.88, 220.).position(
-                m.position().x as f64 / scale + width * 0.06,
-                (m.position().y as f64 + m.size().height as f64) / scale - 290.,
-            );
-        }
         builder.build().map_err(|e| e.to_string())?
     };
-    let _ = overlay.set_ignore_cursor_events(payload["clickThrough"].as_bool().unwrap_or(false));
+    if creating || reposition.unwrap_or(false) {
+        let anchor = if creating { &win } else { &overlay };
+        if let Some(m) = anchor.current_monitor().map_err(|e| e.to_string())? {
+            let ([x, y], [w, h]) = crate::layout::lyrics_bounds(
+                [m.position().x, m.position().y],
+                [m.size().width, m.size().height],
+                m.scale_factor(),
+                payload["y"].as_f64().unwrap_or(0.76),
+            );
+            overlay
+                .set_position(tauri::PhysicalPosition::new(x, y))
+                .map_err(|e| e.to_string())?;
+            overlay
+                .set_size(tauri::PhysicalSize::new(w, h))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(windows)]
+    if creating {
+        overlay
+            .set_ignore_cursor_events(true)
+            .map_err(|e| e.to_string())?;
+        watch_lyrics_pointer(&overlay)?;
+    }
+    #[cfg(not(windows))]
+    overlay
+        .set_ignore_cursor_events(payload["clickThrough"].as_bool().unwrap_or(true))
+        .map_err(|e| e.to_string())?;
+    if creating {
+        overlay.show().map_err(|e| e.to_string())?;
+    }
     overlay
         .eval(format!(
             "window.__mineradioDesktopLyricsApplyState?.({payload})"
@@ -147,15 +227,45 @@ pub async fn desktop_lyrics(win: WebviewWindow, payload: Value) -> Result<Value,
     Ok(json!({"ok":true,"enabled":true}))
 }
 
-fn show_player(main: &WebviewWindow) {
+pub fn leave_desktop(main: &WebviewWindow) -> Result<(), String> {
+    if !main
+        .state::<Arc<DesktopCore>>()
+        .workerw
+        .lock()
+        .unwrap()
+        .state()
+        .active
+    {
+        return Ok(());
+    }
     let status = crate::wallpapers::embed(main, &main.state::<Arc<DesktopCore>>(), false);
     let _ = main.eval(format!(
         "window.dispatchEvent(new CustomEvent('mineradio:wallpaper-mode-state',{{detail:{}}}))",
         status["status"]
     ));
+    if status["ok"] != true {
+        return Err(status["error"]
+            .as_str()
+            .unwrap_or("DESKTOP_MODE_DETACH_FAILED")
+            .to_owned());
+    }
+    Ok(())
+}
+
+// Query window state from the bridge after dispatch. Window callbacks can
+// run during an embed transition while the WorkerW lock is held.
+pub fn window_changed(main: &WebviewWindow) {
+    let _ = main.eval("window.dispatchEvent(new Event('mineradio:native-window-changed'))");
+}
+
+fn show_player(main: &WebviewWindow) {
+    if leave_desktop(main).is_err() {
+        return;
+    }
     let _ = main.show();
     let _ = main.unminimize();
     let _ = main.set_focus();
+    window_changed(main);
 }
 
 pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -248,6 +358,39 @@ pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn watch_lyrics_pointer(overlay: &WebviewWindow) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let handle = overlay.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let closed = Arc::new(AtomicBool::new(false));
+    let done = closed.clone();
+    overlay.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            done.store(true, Ordering::Release);
+        }
+    });
+    let win = overlay.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut pointer = mineradio_win_native::lyrics::LyricsPointer::default();
+        while !closed.load(Ordering::Acquire) {
+            if let Some((point, pressed)) = pointer.changed(handle) {
+                let _ = win.eval(format!(
+                    "window.__mineradioLyricsPointer?.({},{pressed})",
+                    json!(point)
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(24)).await;
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn lyrics_pointer_capture(win: WebviewWindow, active: bool) -> Result<(), String> {
+    win.set_ignore_cursor_events(!active)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn move_lyrics(win: WebviewWindow, dx: f64, dy: f64) -> Result<(), String> {
     let mut pos = win.outer_position().map_err(|e| e.to_string())?;
@@ -255,34 +398,6 @@ pub fn move_lyrics(win: WebviewWindow, dx: f64, dy: f64) -> Result<(), String> {
     pos.x = pos.x.saturating_add((dx * scale).round() as i32);
     pos.y = pos.y.saturating_add((dy * scale).round() as i32);
     win.set_position(pos).map_err(|e| e.to_string())
-}
-
-pub fn cache_root(paths: &mineradio_core_types::AppPaths) -> Option<std::path::PathBuf> {
-    let data = fs::read(paths.cache_settings_file()).ok()?;
-    let root: std::path::PathBuf = serde_json::from_slice(&data).ok()?;
-    root.is_absolute().then_some(root)
-}
-
-pub fn scene_cache(paths: &mineradio_core_types::AppPaths) -> std::path::PathBuf {
-    cache_root(paths)
-        .unwrap_or_else(|| paths.user_data_dir.clone())
-        .join("wallpaper-engine")
-}
-
-fn storage_bytes(dir: &std::path::Path) -> u64 {
-    let mut bytes = 0;
-    let mut stack = vec![dir.to_owned()];
-    while let Some(path) = stack.pop() {
-        for file in fs::read_dir(path).into_iter().flatten().flatten() {
-            let Ok(kind) = file.file_type() else { continue };
-            if kind.is_dir() {
-                stack.push(file.path())
-            } else if kind.is_file() {
-                bytes += file.metadata().map(|m| m.len()).unwrap_or(0)
-            }
-        }
-    }
-    bytes
 }
 
 #[tauri::command]
@@ -296,35 +411,23 @@ pub async fn cache_settings(
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
         if choose {
-            let Some(dir)=rfd::FileDialog::new().pick_folder() else {return Ok(json!({"ok":false,"canceled":true}))};
-            let root=dir.join("Mineradio-Trial-Cache");
-            *core.pending_cache.lock().unwrap()=Some(root.clone());
+            let Some(dir) = rfd::FileDialog::new().pick_folder() else {
+                return Ok(json!({"ok":false,"canceled":true}));
+            };
+            let root = crate::cache::selected_root(dir);
+            *core.pending_cache.lock().unwrap() = Some(root.clone());
             return Ok(json!({"ok":true,"rootPath":root}));
         }
-        if let Some(root)=root_path {
-            if core.pending_cache.lock().unwrap().take().as_ref()!=Some(&root) {
+        if let Some(root) = root_path {
+            if core.pending_cache.lock().unwrap().take().as_ref() != Some(&root) {
                 return Err("请通过目录选择器指定缓存目录".to_owned());
             }
-            fs::create_dir_all(&root).map_err(|e|e.to_string())?;
-            atomic_write_json(&paths.cache_settings_file(),&root).map_err(|e|e.to_string())?;
+            core.cache.set(&paths, root).map_err(|e| e.to_string())?;
         }
-        let root=cache_root(&paths);
-        let lyrics=root.as_ref().map(|p|p.join("lyrics")).unwrap_or_else(||paths.lyric_cache_dir());
-        let browser=paths.user_data_dir.join("WebView2");
-        let beats=&paths.beatmap_cache_dir;
-        let pending=root.as_ref().is_some_and(|p|p.join("beatmaps")!=*beats) && std::env::var_os("MINERADIO_BEAT_CACHE_DIR").is_none();
-        let scenes=scene_cache(&paths);
-        let (l,b,w,s)=(storage_bytes(&lyrics),storage_bytes(beats),storage_bytes(&browser),storage_bytes(&scenes));
-        // Count nested caches only once, including custom directories inside userData.
-        let managed=[(&lyrics,l),(beats,b),(&browser,w),(&scenes,s)];
-        let nested=managed.iter().filter(|(p,_)|p.starts_with(&paths.user_data_dir)).map(|(_,n)|*n).sum::<u64>();
-        let user=storage_bytes(&paths.user_data_dir).saturating_sub(nested);
-        Ok(json!({"ok":true,"rootPath":root,"settings":{
-            "rootPath":root.as_deref().unwrap_or(&paths.user_data_dir),"userDataPath":paths.user_data_dir,
-            "lyricsPath":lyrics,"activeBeatmapsPath":beats,"activeChromiumPath":browser,"activeWallpaperEnginePath":scenes,
-            "restartRequired":pending,"trial":true
-        },"usage":{"lyricsBytes":l,"beatmapsBytes":b,"chromiumBytes":w,"userDataBytes":user,"wallpaperEngineBytes":s,"totalManagedBytes":l+b+w+s+user}}))
-    }).await.map_err(|e|e.to_string())?
+        Ok(core.cache.snapshot(&paths))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -400,8 +503,11 @@ fn perform_purge(win: &WebviewWindow, options: &Value, automatic: bool) -> Value
     #[cfg(windows)]
     {
         let mask = options["mask"].as_u64().unwrap_or(29) & 29;
+        if mask == 0 {
+            return json!({"ok":false,"reason":"invalid-mask","message":"请至少选择一个释放范围"});
+        }
         return mineradio_win_native::memory::purge_system(
-            if mask == 0 { 29 } else { mask as u32 },
+            mask as u32,
             options["autoElevate"] == true,
         )
         .unwrap_or_else(|message| json!({"ok":false,"message":message}));
@@ -422,6 +528,84 @@ pub async fn memory_purge(
     response["result"] = result;
     Ok(response)
 }
+// Query WebView2's own environment on its UI thread. Never accept process
+// identifiers from the renderer or enumerate unrelated browser instances.
+#[cfg(windows)]
+fn trim_webviews(view: tauri::webview::PlatformWebview) -> windows::core::Result<(u32, u32)> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment8;
+    use windows::{
+        Win32::{
+            Foundation::CloseHandle,
+            System::{
+                ProcessStatus::EmptyWorkingSet,
+                Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA},
+            },
+        },
+        core::Interface,
+    };
+    let environment: ICoreWebView2Environment8 = view.environment().cast()?;
+    let mut count = 0;
+    let mut trimmed = 0;
+    unsafe {
+        let processes = environment.GetProcessInfos()?;
+        processes.Count(&mut count)?;
+        for i in 0..count {
+            let mut pid = 0;
+            if processes
+                .GetValueAtIndex(i)
+                .and_then(|p| p.ProcessId(&mut pid))
+                .is_err()
+                || pid <= 0
+            {
+                continue;
+            }
+            if let Ok(process) = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                false,
+                pid as u32,
+            ) {
+                if EmptyWorkingSet(process).is_ok() {
+                    trimmed += 1;
+                }
+                let _ = CloseHandle(process);
+            }
+        }
+    }
+    Ok((trimmed, count))
+}
+
+pub async fn trim_player(win: &WebviewWindow, manual: bool) -> Value {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let main = win.clone();
+    let _ = win.with_webview(move |view| {
+        let core = main.state::<Arc<DesktopCore>>();
+        if !manual {
+            if main.is_visible().unwrap_or(true) && !main.is_minimized().unwrap_or(false) {
+                let _ = tx.send(json!({"ok":false,"skipped":true,"reason":"foreground-visible"}));
+                return;
+            }
+            if !core
+                .trim_background
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                let _ = tx.send(json!({"ok":false,"skipped":true,"reason":"disabled"}));
+                return;
+            }
+        }
+        #[cfg(windows)]
+        let webviews = trim_webviews(view).ok();
+        let mut result = serde_json::to_value(core.memory_trim()).unwrap_or_default();
+        #[cfg(windows)]
+        {
+            result["partial"] = json!(webviews.is_none_or(|(done, total)| done < total));
+            result["webviewsTrimmed"] = json!(webviews.map(|(done, _)| done));
+        }
+        let _ = tx.send(result);
+    });
+    rx.await
+        .unwrap_or_else(|_| json!({"ok":false,"reason":"window-unavailable"}))
+}
+
 pub fn start_memory_timer(win: WebviewWindow) {
     tauri::async_runtime::spawn(async move {
         let started = std::time::Instant::now();
@@ -433,14 +617,17 @@ pub fn start_memory_timer(win: WebviewWindow) {
             let allowed = core
                 .trim_background
                 .load(std::sync::atomic::Ordering::Relaxed);
-            let background = allowed
-                && (!win.is_visible().unwrap_or(true) || win.is_minimized().unwrap_or(false));
+            let hidden = !win.is_visible().unwrap_or(true) || win.is_minimized().unwrap_or(false);
+            let background = allowed && hidden;
             if trim.tick(started.elapsed().as_secs(), background) {
-                core.memory_trim();
+                trim_player(&win, false).await;
             }
             let config = {
                 let mut auto = AUTO.lock().unwrap();
-                if auto["enabled"] != true {
+                if auto["enabled"] != true || !hidden {
+                    if auto.is_object() {
+                        auto["runNow"] = json!(false);
+                    }
                     since = std::time::Instant::now();
                     continue;
                 }

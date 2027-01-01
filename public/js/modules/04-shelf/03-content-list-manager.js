@@ -253,7 +253,8 @@ function makeContentListManager() {
       return '/api/kugou/playlist/tracks?id=' + encodeURIComponent(contentSource.id) + '&limit=' + limit + '&offset=' + Math.max(0, offset || 0);
     }
     if (contentSource.provider === 'qishui') {
-      return '/api/qishui/playlist/tracks?id=' + encodeURIComponent(contentSource.id) + '&limit=' + limit + '&offset=' + Math.max(0, offset || 0);
+      return '/api/qishui/playlist/tracks?id=' + encodeURIComponent(contentSource.id) + '&limit=' + limit + '&offset=' + Math.max(0, offset || 0) +
+        (contentSource.nextCursor ? '&cursor=' + encodeURIComponent(contentSource.nextCursor) : '');
     }
     if (contentSource.provider === 'spotify') {
       return '/api/spotify/playlist/tracks?id=' + encodeURIComponent(contentSource.id) + '&limit=' + limit + '&offset=' + Math.max(0, offset || 0);
@@ -280,6 +281,7 @@ function makeContentListManager() {
       var before = allTracks.length;
       var added = appendContentTracks(tracks);
       contentNextOffset = Math.max(contentNextOffset + tracks.length, Number(r && r.nextOffset) || (contentNextOffset + tracks.length));
+      contentSource.nextCursor = r && r.nextCursor;
       var total = Number(r && (r.total || (r.playlist && r.playlist.trackCount))) || 0;
       if (total) contentTotalCount = Math.max(contentTotalCount || 0, total);
       contentHasMore = !!(r && r.hasMore);
@@ -759,6 +761,7 @@ function makeContentListManager() {
         allTracks = tracks;
         if (!podcastCollectionKey) {
           contentNextOffset = Number(r && r.nextOffset) || allTracks.length;
+          contentSource.nextCursor = r && r.nextCursor;
           contentTotalCount = Math.max(contentTotalCount || 0, Number(r && (r.total || (r.playlist && r.playlist.trackCount))) || 0);
           contentHasMore = !!(r && r.hasMore);
         }
@@ -1054,6 +1057,7 @@ function makeContentListManager() {
         startIndex: playIndex,
         total: contentTotalCount,
         nextOffset: contentNextOffset,
+        nextCursor: contentSource && contentSource.nextCursor,
         hasMore: contentHasMore,
         preserveHomeState: true
       }).catch(function (e) { console.warn('[ContentPlayRow]', e); });

@@ -55,6 +55,7 @@
     "allow-provider-login",
     "allow-wallpaper-library",
     "allow-trial-update",
+    "allow-open-update-page",
     "allow-scene-control",
     "allow-memory-configure",
     "allow-memory-purge",

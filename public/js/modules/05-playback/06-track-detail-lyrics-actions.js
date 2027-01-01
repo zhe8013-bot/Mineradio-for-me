@@ -293,7 +293,7 @@ function renderDetailComments(comments) {
 function detailCommentsConfig(song) {
   var provider = songProviderKey(song);
   if (provider === 'qq') {
-    var qqId = song.qqId || '';
+    var qqId = song.qqId || song.songId || (/^\d+$/.test(String(song.id || '')) ? song.id : '');
     var qqMid = song.mid || song.songmid || song.id || '';
     return {
       provider: 'qq',
@@ -576,11 +576,12 @@ function openTrackDetailModal(type, songOverride) {
           var titleEl = body.querySelector('.detail-title');
           if (titleEl) titleEl.textContent = r.artist.name;
         }
-        if (r && r.artist && r.artist.avatar) {
+        var artistAvatar = r && r.artist && (r.artist.avatar || r.artist.cover);
+        if (artistAvatar) {
           var avatarEl = document.getElementById('artist-detail-cover');
           if (avatarEl) {
             avatarEl.textContent = '';
-            avatarEl.style.backgroundImage = 'url("' + coverUrlWithSize(r.artist.avatar, 180).replace(/"/g, '\\"') + '")';
+            avatarEl.style.backgroundImage = 'url("' + coverUrlWithSize(artistAvatar, 180).replace(/"/g, '\\"') + '")';
             avatarEl.style.backgroundSize = 'cover';
             avatarEl.style.backgroundPosition = 'center';
           }

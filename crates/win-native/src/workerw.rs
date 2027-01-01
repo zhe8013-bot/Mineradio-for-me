@@ -198,8 +198,8 @@ impl WorkerWController {
             let background = Self::find_workerw();
             // Put only our own window in the desktop hierarchy. Never patch
             // Explorer styles or forward clicks to unrelated windows.
-            let icon_parent =
-                Self::icon_view().and_then(|h| unsafe { GetParent(HWND(h as _)).ok() });
+            let icons = Self::icon_view().map(|h| HWND(h as _));
+            let icon_parent = icons.and_then(|list| unsafe { GetParent(list).ok() });
             let host = icon_parent.map(|p| p.0 as isize).unwrap_or(background);
             if host == 0 {
                 return Err("WALLPAPER_WORKERW_NOT_FOUND".into());
@@ -233,6 +233,8 @@ impl WorkerWController {
                 ));
                 self.state.active = true;
                 self.state.interactive = icon_parent.is_some();
+                self.state.icons_visible =
+                    icons.is_some_and(|list| IsWindowVisible(list).as_bool());
                 self.state.mode = "desktop".into();
                 self.state.workerw_hwnd = host;
                 if SetWindowPos(

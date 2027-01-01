@@ -144,7 +144,17 @@ mod tests {
         std::fs::write(&file, b"abcdef").unwrap();
         let mut library = mineradio_audio::LocalMusicLibrary::open(&dir);
         let tracks = library.import_paths(&[file]).unwrap();
-        let url = &tracks[0].local_url;
+        let id = &tracks[0].local_file_id;
+        let legacy = serde_json::json!({"version":1,"playlists":[{
+            "id":"fixture","name":"test","createdAt":0,"updatedAt":0,
+            "tracks":[{"type":"local","localFileId":id,"localUrl":format!("mineradio-local://audio/{id}?v=1")}]
+        }]});
+        std::fs::write(dir.join("built-in-playlists.json"), legacy.to_string()).unwrap();
+        let playlists = mineradio_core_types::BuiltInPlaylistLibrary::open(&dir);
+        let page = playlists.read_page("fixture", 0, 1).unwrap();
+        let url = page.tracks[0]["localUrl"].as_str().unwrap();
+        assert_eq!(url, tracks[0].local_url);
+        assert_eq!(page.tracks[0]["localKey"], *id);
         let state = ServerState::from_paths(
             AppPaths::from_user_data_dir(&dir),
             dir.join("public"),

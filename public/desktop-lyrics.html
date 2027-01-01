@@ -738,6 +738,7 @@
     }
     function applyState(next){
       next = next || {};
+      var wasLocked = isLocked();
       state = Object.assign({}, state, next);
       state.colors = Object.assign({}, state.colors, next.colors || {});
       applyCustomFontPayload(next.customFont);
@@ -791,6 +792,10 @@
       document.body.classList.toggle('highlight', state.highlightFollow === true);
       document.body.style.opacity = state.enabled ? String(clamp(state.opacity, .28, 1, .92)) : '0';
       syncLockClasses();
+      if (wasLocked !== isLocked()) {
+        if (isLocked()) setPointerCapture(false);
+        if (lastPointerEvent) updateHover(lastPointerEvent);
+      }
       if (!state.enabled) {
         hideInteractionHint();
         setPointerCapture(false);
@@ -1215,6 +1220,14 @@
       });
     }
     window.__mineradioDesktopLyricsApplyState = applyState;
+    if (window.desktopOverlay && window.desktopOverlay.onLyricsPointer) {
+      window.desktopOverlay.onLyricsPointer(function(point, toggle) {
+        if (!state.enabled || dragging) return;
+        if (toggle) setLocked(!isLocked());
+        if (point) updateHover(point);
+        else hideInteractionHint();
+      });
+    }
     window.addEventListener('message', function(event){
       var data = event && event.data;
       if (!data || data.type !== 'mineradio-desktop-lyrics-state') return;

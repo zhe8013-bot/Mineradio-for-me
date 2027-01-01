@@ -107,7 +107,7 @@ function getAdaptiveRenderFps(now) {
   return RENDER_ACTIVE_FPS;
 }
 function shouldSkipAdaptiveRenderFrame(now) {
-  if (typeof sampleDisplayRefreshHz === 'function') sampleDisplayRefreshHz(now);
+  if (!mainLoopNeedsTimer() && typeof sampleDisplayRefreshHz === 'function') sampleDisplayRefreshHz(now);
   var mode = (typeof normalizeForegroundFpsMode === 'function') ? normalizeForegroundFpsMode(fx && fx.foregroundFpsMode) : 'adaptive';
   var cadence = resolveAdaptiveRenderCadence(now, mode);
   var fps = cadence ? cadence.fps : getAdaptiveRenderFps(now);
@@ -173,7 +173,7 @@ var mainFrameGates = {
 };
 window.__mineradioMainFrameGates = mainFrameGates;
 var mainLoopBackgroundTimer = 0;
-var mainLoopAnimationRequested = false;
+var mainLoopAnimationId = null;
 function mainLoopDeepBackgroundSleeping() {
   return typeof isDeepBackgroundMode === 'function'
     && isDeepBackgroundMode()
@@ -185,29 +185,32 @@ function mainLoopBackgroundDelayMs() {
   if (typeof isBackgroundReleaseMode === 'function' && isBackgroundReleaseMode()) return 1500;
   return 1000;
 }
-function requestMainLoopAnimationFrame() {
-  if (mainLoopAnimationRequested) return;
-  mainLoopAnimationRequested = true;
-  requestAnimationFrame(animate);
+function mainLoopNeedsTimer() {
+  return document.hidden || (typeof desktopRuntimeState !== 'undefined' &&
+    (desktopRuntimeState.minimized || desktopRuntimeState.visible === false));
 }
 function scheduleNextMainLoopFrame() {
+  if (mainLoopAnimationId !== null || mainLoopBackgroundTimer) return;
   var delay = mainLoopBackgroundDelayMs();
-  if (delay > 0) {
-    if (mainLoopBackgroundTimer) return;
-    mainLoopBackgroundTimer = setTimeout(function () {
-      mainLoopBackgroundTimer = 0;
-      requestMainLoopAnimationFrame();
-    }, delay);
-    return;
+  if (delay || mainLoopNeedsTimer()) {
+    // A hidden WebView can suspend rAF indefinitely, including the last
+    // pending foreground callback. Drive the frame directly in that case.
+    if (!delay) delay = 1000 / capMainLoopFpsToDisplay(120);
+    mainLoopBackgroundTimer = setTimeout(animate, delay);
+  } else {
+    mainLoopAnimationId = requestAnimationFrame(animate);
   }
-  requestMainLoopAnimationFrame();
 }
 function wakeMainLoopFromBackground() {
   if (mainLoopBackgroundTimer) {
     clearTimeout(mainLoopBackgroundTimer);
     mainLoopBackgroundTimer = 0;
   }
-  requestMainLoopAnimationFrame();
+  if (mainLoopAnimationId !== null && (mainLoopNeedsTimer() || mainLoopDeepBackgroundSleeping())) {
+    cancelAnimationFrame(mainLoopAnimationId);
+    mainLoopAnimationId = null;
+  }
+  scheduleNextMainLoopFrame();
 }
 function tickDeepBackgroundFrame(now, dt) {
   sampleRenderPerf(now, dt);
@@ -215,9 +218,7 @@ function tickDeepBackgroundFrame(now, dt) {
     syncDesktopOverlayState();
   }
 }
-document.addEventListener('visibilitychange', function () {
-  if (!mainLoopDeepBackgroundSleeping()) wakeMainLoopFromBackground();
-});
+document.addEventListener('visibilitychange', wakeMainLoopFromBackground);
 window.addEventListener('focus', wakeMainLoopFromBackground);
 function mainLoopInteractionActive(now) {
   return (typeof isRenderInteractionActive === 'function') && isRenderInteractionActive(now);
@@ -294,7 +295,8 @@ function targetMainDesktopOverlayFps(now) {
   return 6;
 }
 function animate() {
-  mainLoopAnimationRequested = false;
+  mainLoopAnimationId = null;
+  mainLoopBackgroundTimer = 0;
   scheduleNextMainLoopFrame();
   var perfProbe = window.__mineradioPerf;
   var framePerfStart = performance.now();
@@ -701,4 +703,4 @@ function animate() {
   }
   if (perfProbe && perfProbe.mark) perfProbe.mark('frame.total', frameCostMs);
 }
-requestMainLoopAnimationFrame();
+scheduleNextMainLoopFrame();

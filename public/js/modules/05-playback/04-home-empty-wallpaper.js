@@ -76,8 +76,8 @@ function ensureHomeWallpaperParticles(opts) {
   } else if (uniforms && uniforms.uAlpha && uniforms.uAlpha.value < 0.88) {
     tweenParticleAlpha(uniforms.uAlpha.value || 0, 0.96, 920);
   }
-  if (uniforms && uniforms.uFloatAlpha) uniforms.uFloatAlpha.value = 0;
-  if (floatGroup) destroyFloatLayer();
+  if (fx.floatLayer) createFloatLayer();
+  else if (floatGroup) destroyFloatLayer();
 }
 function activateHomeWallpaperPreview(opts) {
   opts = opts || {};

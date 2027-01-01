@@ -32,6 +32,9 @@ pub(super) fn routes() -> Router<Arc<ServerState>> {
 }
 
 fn track(provider: &str, v: &Value) -> Value {
+    if provider == "qishui" {
+        return qishui_track(v);
+    }
     let v = first(
         v,
         &[
@@ -40,10 +43,17 @@ fn track(provider: &str, v: &Value) -> Value {
             "/track",
             "/musicData",
             "/songInfo",
+            "/songinfo",
+            "/track_info",
+            "/song/track",
+            "/song",
             "",
         ],
     );
-    let artists = list(v, &["/artists", "/singer", "/singerinfo", "/Singers"]);
+    let artists = list(
+        v,
+        &["/artists", "/singer", "/singers", "/singerinfo", "/Singers"],
+    );
     let names = artists
         .iter()
         .map(|a| text(first(a, &["/name", "/SingerName"])))
@@ -61,10 +71,15 @@ fn track(provider: &str, v: &Value) -> Value {
         "qq" => {
             let mid = first(v, &["/mid", "/songmid"]);
             let album = text(first(v, &["/album/mid", "/albummid"]));
-            song["id"] = first(v, &["/mid", "/songmid", "/id"]).clone();
+            song["id"] = first(v, &["/mid", "/songmid", "/id", "/songid"]).clone();
             song["mid"] = mid.clone();
+            song["artistMid"] = artists
+                .first()
+                .map(|a| a["mid"].clone())
+                .unwrap_or_default();
             song["type"] = json!("qq");
             song["songId"] = first(v, &["/id", "/songid"]).clone();
+            song["qqId"] = song["songId"].clone();
             song["mediaMid"] = first(v, &["/file/media_mid", "/strMediaMid"]).clone();
             song["albumMid"] = json!(album);
             song["duration"] = json!(v["interval"].as_u64().unwrap_or(0).saturating_mul(1000));
@@ -87,12 +102,70 @@ fn track(provider: &str, v: &Value) -> Value {
                 song["duration"] = json!(d.saturating_mul(1000))
             }
         }
-        _ => {
-            song["id"] = json!(text(first(v, &["/id", "/track_id", "/media_id"])));
-            song["providerSongId"] = song["id"].clone();
-        }
+        _ => {}
     }
     song
+}
+fn qishui_track(raw: &Value) -> Value {
+    let entity = first(raw, &["/entity", "/data", ""]);
+    let media = first(entity, &["/media", ""]);
+    let track = first(
+        media,
+        &["/track_wrapper/track", "/track_entity", "/track", ""],
+    );
+    let base = first(track, &["/base_info", ""]);
+    let related = first(track, &["/related_info", ""]);
+    let id = [base, track, media, raw]
+        .iter()
+        .map(|row| {
+            text(first(
+                row,
+                &["/id", "/track_id", "/media_id", "/item_id", "/song_id"],
+            ))
+        })
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    let artists = [related, base, &track["display_info"], track, media]
+        .into_iter()
+        .map(|v| list(v, &["/artist_links", "/artists"]))
+        .find(|rows| !rows.is_empty())
+        .unwrap_or_default();
+    let names = artists
+        .iter()
+        .map(|v| text(first(v, &["/name", "/display_name", "/artist_name"])))
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let album = [related, base, track]
+        .into_iter()
+        .map(|v| first(v, &["/album_link", "/album"]))
+        .find(|v| v.is_object())
+        .unwrap_or(&Value::Null);
+    let cover = [album, base, &track["display_info"], track, media, raw]
+        .into_iter()
+        .map(|v| {
+            text(first(
+                v,
+                &[
+                    "/url_cover/urls/0",
+                    "/cover_url/urls/0",
+                    "/cover/urls/0",
+                    "/cover_url",
+                    "/cover",
+                    "/img",
+                ],
+            ))
+        })
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    let album_id = first(album, &["/id", "/album_id"]);
+    json!({"type":"qishui","source":"qishui","provider":"qishui","id":id,"providerSongId":id,
+        "name":first(base,&["/name","/title","/songname"]),
+        "artist":if names.is_empty(){text(first(base,&["/artist/name","/artist_name","/author","/singername"]))}else{names},
+        "artists":artists,"artistId":artists.first().map(|a|text(first(a,&["/id","/artist_id"]))),
+        "album":first(album,&["/name","/title"]).as_str().or_else(||base["album_name"].as_str()),
+        "albumId":text(if album_id.is_null() { &base["album_id"] } else { album_id }),"cover":cover,
+        "duration":first(base,&["/duration_ms","/duration","/timelen"])})
 }
 pub(crate) fn songs(source: &str, rows: &[Value]) -> Vec<Value> {
     rows.iter()
@@ -102,13 +175,27 @@ pub(crate) fn songs(source: &str, rows: &[Value]) -> Vec<Value> {
 }
 fn playlist(source: &str, v: &Value) -> Value {
     let v = first(v, &["/playlist", "/entity/playlist", ""]);
-    json!({"provider":source,"source":source,"id":first(v,&["/tid","/dissid","/listid","/playlist_id","/id"]),
+    let id = first(v, &["/tid", "/dissid", "/listid", "/playlist_id", "/id"]);
+    json!({"provider":source,"source":source,"id":if source == "qishui" && !id.is_null() {json!(text(id))} else {id.clone()},
         "name":first(v,&["/dirname","/dissname","/title","/name","/listname"]),"trackCount":first(v,&["/song_cnt","/songnum","/count","/track_count","/total"]),
         "cover":text(first(v,&["/logo","/pic","/img","/cover/urls/0","/url_cover/urls/0","/cover_url"])).replace("{size}","240")})
 }
+fn comment_time_ms(row: &Value) -> u64 {
+    let time = text(first(
+        row,
+        &["/time", "/commenttime", "/create_time", "/createTime"],
+    ))
+    .parse::<u64>()
+    .unwrap_or_default();
+    if time < 10_000_000_000 {
+        time * 1000
+    } else {
+        time
+    }
+}
 fn comments(provider: &str, rows: &[Value], total: &Value) -> Json<Value> {
     let comments:Vec<_>=rows.iter().map(|v|json!({"id":first(v,&["/commentid","/id","/comment_id"]),"content":first(v,&["/rootcommentcontent","/text","/content"]),
-        "likedCount":first(v,&["/praisenum","/digg_count","/like_count"]),"time":first(v,&["/time","/create_time"]),
+        "likedCount":first(v,&["/praisenum","/digg_count","/like_count"]),"time":comment_time_ms(v),
         "user":{"nickname":first(v,&["/nick","/user/nickname","/author/nickname"]),"avatar":first(v,&["/avatarurl","/user/avatar_thumb/urls/0"])}})).collect();
     Json(json!({"provider":provider,"comments":comments,"total":total}))
 }
@@ -196,9 +283,24 @@ async fn qq(
             ))
         }
         "/api/qq/song/comments" => {
+            // Older saved songs only carry the alphanumeric mid.
+            let topid = match param(&q, &["id", "qqId", "songId"]).and_then(numeric) {
+                Ok(id) => id,
+                Err(_) => {
+                    let mid = param(&q, &["mid"])?;
+                    let v =
+                        s.qq.musicu_post(json!({"songinfo":{
+                        "module":"music.pf_song_detail_svr","method":"get_song_detail_yqq",
+                        "param":{"song_mid":mid}}}))
+                            .await?;
+                    let track = &v["songinfo"]["data"]["track_info"];
+                    numeric(&text(first(track, &["/id", "/songid"]))).map_err(|_| UPSTREAM)?
+                }
+            }
+            .to_string();
             let v: Value = get("base/fcgi-bin/fcg_global_comment_h5.fcg")
                 .query(&[
-                    ("topid", param(&q, &["id", "songId"])?),
+                    ("topid", topid.as_str()),
                     ("cid", "205360772"),
                     ("reqtype", "2"),
                     ("biztype", "1"),
@@ -211,9 +313,18 @@ async fn qq(
                 .error_for_status()?
                 .json()
                 .await?;
+            let hot = list(&v, &["/hot_comment/commentlist"]);
+            let normal = list(&v, &["/comment/commentlist"]);
+            if !v["comment"]["commentlist"].is_array() && hot.is_empty() {
+                return Err(UPSTREAM);
+            }
             Ok(comments(
                 "qq",
-                list(&v, &["/comment/commentlist", "/hot_comment/commentlist"]),
+                if offset == 0 && !hot.is_empty() {
+                    hot
+                } else {
+                    normal
+                },
                 &v["comment"]["commenttotal"],
             ))
         }
@@ -239,7 +350,8 @@ async fn qq(
                 .map(|p| playlist("qq", p))
                 .collect();
             Ok(Json(
-                json!({"provider":"qq","loggedIn":true,"playlists":rows,"hasMore":rows.len()==limit as usize}),
+                json!({"provider":"qq","loggedIn":true,"playlists":rows,"hasMore":rows.len()==limit as usize,
+                    "nextOffset":offset as usize+rows.len()}),
             ))
         }
         _ => {
@@ -260,7 +372,7 @@ async fn qq(
                 .get(offset as usize..end.min(rows.len()))
                 .unwrap_or_default();
             Ok(Json(
-                json!({"playlist":playlist("qq",data),"tracks":songs("qq",rows_page),"hasMore":end<rows.len(),"total":rows.len(),"nextOffset":end}),
+                json!({"playlist":playlist("qq",data),"tracks":songs("qq",rows_page),"hasMore":end<rows.len(),"total":rows.len(),"nextOffset":offset as usize+rows_page.len()}),
             ))
         }
     }
@@ -365,7 +477,10 @@ async fn qishui(
             "/playlist/media_resources",
             "/media_resources",
             "/medias",
+            "/media",
             "/media_list",
+            "/track_list",
+            "/song_list",
             "/items",
             "/list",
             "/tracks",
@@ -376,13 +491,18 @@ async fn qishui(
         ],
     );
     let tracks = songs("qishui", rows);
+    let next = text(first(data, &["/next_cursor", "/nextCursor"]));
+    let more = first(data, &["/has_more", "/hasMore"]);
+    let has_more =
+        (*more == true || *more == 1) && !rows.is_empty() && !next.is_empty() && next != cursor;
     match path {
         "/api/qishui/user/playlists" => Ok(Json(
-            json!({"provider":"qishui","loggedIn":true,"playlists":rows.iter().map(|p|playlist("qishui",p)).filter(|p|!p["id"].is_null()).collect::<Vec<_>>()}),
+            json!({"provider":"qishui","loggedIn":true,"playlists":rows.iter().map(|p|playlist("qishui",p)).filter(|p|!p["id"].is_null()).collect::<Vec<_>>(),
+                "hasMore":has_more,"nextCursor":next,"nextOffset":offset as usize+rows.len()}),
         )),
         "/api/qishui/song/like/check" => {
             let mut liked = json!({});
-            for id in param(&q, &["ids", "id"])?.split(',') {
+            for id in batch_ids(&q, &["ids", "id"], 40)? {
                 if tracks.iter().any(|t| t["id"] == id) {
                     liked[id] = json!(true)
                 } else if data["has_more"] == false {
@@ -390,7 +510,7 @@ async fn qishui(
                 }
             }
             Ok(Json(
-                json!({"provider":"qishui","loggedIn":true,"liked":liked}),
+                json!({"provider":"qishui","loggedIn":true,"liked":liked,"complete":data["has_more"]==false}),
             ))
         }
         "/api/qishui/song/comments" => Ok(comments("qishui", rows, &data["total"])),
@@ -411,7 +531,8 @@ async fn qishui(
             data["is_preview"] == true,
         )),
         "/api/qishui/playlist/tracks" => Ok(Json(
-            json!({"playlist":playlist("qishui",data),"tracks":tracks,"nextOffset":offset as usize+rows.len(),"hasMore":data["has_more"]}),
+            json!({"playlist":playlist("qishui",data),"tracks":tracks,
+                "nextCursor":next,"nextOffset":offset as usize+rows.len(),"hasMore":has_more}),
         )),
         _ => Ok(Json(
             json!({"provider":"qishui","songs":tracks,"nextCursor":first(data,&["/next_cursor","/search_result/next_cursor"]),"nextOffset":offset as usize+rows.len(),"hasMore":first(data,&["/has_more","/search_result/has_more"])}),
@@ -544,40 +665,148 @@ async fn kg_lists(s: &ServerState) -> Result<Vec<Value>, Failure> {
         json!({"type":2,"page":1,"pagesize":100,"total_ver":979}),
     )
     .await?;
-    Ok(list(
-        &v,
-        &[
-            "/data/info/lists",
-            "/data/info/list",
-            "/data/info",
-            "/data/lists",
-            "/data/list",
-        ],
-    )
-    .to_vec())
+    Ok(kg_playlists(&v))
 }
-async fn kg_favorite(s: &ServerState) -> Result<u64, Failure> {
-    let lists = kg_lists(s).await?;
+
+fn kg_list_id(id: &str) -> Result<u64, Failure> {
+    if let Some(rest) = id.strip_prefix("collection_") {
+        return numeric(rest.split('_').nth(2).ok_or(INVALID)?);
+    }
+    numeric(id)
+}
+fn kg_playlist(v: &Value) -> Value {
+    let id = [
+        "/list_create_listid",
+        "/listid",
+        "/list_id",
+        "/global_collection_id",
+        "/id",
+        "/specialid",
+    ]
+    .iter()
+    .find_map(|key| kg_list_id(&text(v.pointer(key)?)).ok())
+    .map(|n| n.to_string());
+    json!({"provider":"kugou","source":"kugou","id":id,"listId":id,
+        "name":first(v,&["/name","/listname","/specialname","/title"]),
+        "trackCount":first(v,&["/count","/m_count","/song_count","/total","/list_count"]),
+        "cover":text(first(v,&["/pic","/img","/imgurl","/sizable_cover","/create_user_pic"])).replace("{size}","240"),
+        "default":text(first(v,&["/is_default","/default"]))=="1"})
+}
+
+fn kg_playlists(v: &Value) -> Vec<Value> {
+    let data = &v["data"];
+    let info = first(data, &["/info", ""]);
+    let mut seen = std::collections::HashSet::new();
+    ["", "/collect", "/love", "/self", "/list", "/lists"]
+        .iter()
+        .flat_map(|key| list(info, &[key]))
+        .chain(list(data, &["/list", "/lists"]))
+        .map(kg_playlist)
+        .filter(|row| {
+            row["id"]
+                .as_str()
+                .is_some_and(|id| seen.insert(id.to_owned()))
+        })
+        .collect()
+}
+fn kg_favorite_id(lists: &[Value]) -> Result<u64, Failure> {
     let item = lists
         .iter()
-        .find(|v| v["list_create_listid"] == 1 || v["listid"] == 1 || v["name"] == "我喜欢")
+        .find(|v| {
+            let n = text(&v["name"]).to_lowercase();
+            n.contains("我喜欢") || n.contains("liked music") || n.contains("my favorite")
+        })
+        .or_else(|| lists.iter().find(|v| text(&v["name"]).contains("我的收藏")))
+        .or_else(|| lists.iter().find(|v| v["default"] == true))
+        .or_else(|| lists.iter().find(|v| v["id"] == "1"))
         .ok_or(UPSTREAM)?;
-    numeric(&text(first(item, &["/list_create_listid", "/listid"])))
+    numeric(&text(&item["id"]))
 }
-async fn kg_tracks(
+
+struct KgPage {
+    tracks: Vec<Value>,
+    total: Option<u64>,
+    next: u32,
+    more: bool,
+}
+fn kg_page(v: &Value, limit: u32, offset: u32) -> Result<KgPage, Failure> {
+    let data = &v["data"];
+    let rows = [
+        "/info",
+        "/info/file",
+        "/info/list",
+        "/list",
+        "/files",
+        "/songs",
+        "/lists",
+        "/file",
+    ]
+    .iter()
+    .find_map(|key| data.pointer(key)?.as_array())
+    .ok_or(UPSTREAM)?;
+    let slice = rows.get((offset % limit) as usize..).unwrap_or_default();
+    let next = offset + slice.len() as u32;
+    let total = text(first(data, &["/count", "/total"])).parse().ok();
+    let more =
+        !slice.is_empty() && total.map_or(rows.len() == limit as usize, |n| u64::from(next) < n);
+    Ok(KgPage {
+        tracks: songs("kugou", slice),
+        total,
+        next,
+        more,
+    })
+}
+async fn kg_tracks(s: &ServerState, pid: u64, limit: u32, offset: u32) -> Result<KgPage, Failure> {
+    let limit = limit.min(50);
+    let v=kg_post(s,"/v4/get_list_all_file",json!({"listid":pid,"page":1+offset/limit,"pagesize":limit,"type":0,"area_code":1,"show_cover":1,"allplatform":1})).await?;
+    kg_page(&v, limit, offset)
+}
+
+async fn kg_matches(
     s: &ServerState,
     pid: u64,
-    limit: u32,
-    offset: u32,
-) -> Result<Vec<Value>, Failure> {
-    let v=kg_post(s,"/v4/get_list_all_file",json!({"listid":pid,"page":1+offset/limit,"pagesize":limit,"type":0,"area_code":1,"show_cover":1,"allplatform":1})).await?;
-    Ok(songs(
-        "kugou",
-        list(
-            &v,
-            &["/data/info", "/data/list", "/data/files", "/data/info/list"],
-        ),
-    ))
+    ids: &[&str],
+) -> Result<(HashMap<String, Value>, bool), Failure> {
+    scan_favorites(ids, |offset| kg_tracks(s, pid, 50, offset)).await
+}
+
+// Match Electron's bounded scan of both ends. Unknown likes stay unknown.
+async fn scan_favorites<F, Fut>(
+    ids: &[&str],
+    mut fetch: F,
+) -> Result<(HashMap<String, Value>, bool), Failure>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = Result<KgPage, Failure>>,
+{
+    let mut found = HashMap::new();
+    let mut last_page = None;
+    for step in 0..12u32 {
+        let index = match last_page {
+            Some(last) if step % 2 == 1 => last - step / 2,
+            Some(_) => step / 2,
+            None => step,
+        };
+        let page = fetch(index * 50).await?;
+        if step == 0 {
+            last_page = page
+                .total
+                .map(|total| (total.saturating_sub(1) / 50).min(100_000) as u32);
+        }
+        for song in page.tracks {
+            let hash = text(&song["hash"]);
+            if let Some(&id) = ids.iter().find(|id| hash.eq_ignore_ascii_case(id)) {
+                found.insert(id.to_string(), song);
+            }
+        }
+        if found.len() == ids.len()
+            || (last_page.is_none() && !page.more)
+            || last_page == Some(step)
+        {
+            return Ok((found, true));
+        }
+    }
+    Ok((found, false))
 }
 async fn kugou(
     State(s): State<Arc<ServerState>>,
@@ -639,27 +868,26 @@ async fn kugou(
                    "error":"KUGOU_AUTH_REQUIRED","message":"酷狗登录未完成，请重新网页登录"}),
         )),
         "/api/kugou/user/playlists" => Ok(Json(
-            json!({"provider":"kugou","loggedIn":true,"playlists":kg_lists(&s).await?.iter().map(|v|playlist("kugou",v)).collect::<Vec<_>>()}),
+            json!({"provider":"kugou","loggedIn":true,"playlists":kg_lists(&s).await?}),
         )),
         "/api/kugou/playlist/tracks" => {
-            let pid = numeric(param(&q, &["listId", "id"])?)?;
-            let tracks = kg_tracks(&s, pid, limit, offset).await?;
+            let pid = kg_list_id(param(&q, &["listId", "id"])?)?;
+            let page = kg_tracks(&s, pid, limit, offset).await?;
             Ok(Json(
-                json!({"provider":"kugou","tracks":tracks,"playlist":{"id":pid},"hasMore":tracks.len()==limit as usize,"nextOffset":offset as usize+tracks.len()}),
+                json!({"provider":"kugou","tracks":page.tracks,"playlist":{"id":pid},"total":page.total,"hasMore":page.more,"nextOffset":page.next}),
             ))
         }
         "/api/kugou/song/like/check" if s.kugou.extract_auth().0.is_empty() => Ok(Json(
             json!({"provider":"kugou","loggedIn":false,"liked":{},"error":"KUGOU_AUTH_REQUIRED"}),
         )),
         "/api/kugou/song/like/check" => {
-            let ids = param(&q, &["hashes", "ids", "hash", "id"])?;
-            let rows = kg_tracks(&s, kg_favorite(&s).await?, 100, 0).await?;
+            let ids = batch_ids(&q, &["hashes", "ids", "hash", "id"], 50)?;
+            let pid = kg_favorite_id(&kg_lists(&s).await?)?;
+            let (matches, complete) = kg_matches(&s, pid, &ids).await?;
             let mut liked = json!({});
-            for id in ids.split(',') {
-                let found = rows
-                    .iter()
-                    .any(|v| text(&v["hash"]).eq_ignore_ascii_case(id));
-                if found || rows.len() < 100 {
+            for id in ids {
+                let found = matches.contains_key(id);
+                if found || complete {
                     liked[id] = json!(found)
                 }
             }
@@ -687,20 +915,17 @@ async fn kugou_write(
     }
     let favorite = uri.path().ends_with("/like");
     let pid = if favorite {
-        kg_favorite(&s).await?
+        kg_favorite_id(&kg_lists(&s).await?)?
     } else {
-        numeric(&text(first(&body, &["/pid", "/listId", "/playlistId"])))?
+        kg_list_id(&text(first(&body, &["/pid", "/listId", "/playlistId"])))?
     };
     let liked = !favorite || body["like"] != false;
     if liked {
         kg_post(&s,"/v6/add_song",json!({"listid":pid,"list_ver":0,"type":0,"slow_upload":1,"data":[{"number":1,"name":song["name"],"hash":hash,
             "timelen":song["duration"],"album_id":song["albumId"],"mixsongid":song["albumAudioId"]}]})).await?;
     } else {
-        let rows = kg_tracks(&s, pid, 100, 0).await?;
-        let found = rows
-            .iter()
-            .find(|v| text(&v["hash"]).eq_ignore_ascii_case(&hash))
-            .ok_or(INVALID)?;
+        let (matches, _) = kg_matches(&s, pid, &[&hash]).await?;
+        let found = matches.get(&hash).ok_or(INVALID)?;
         let file = numeric(&text(&found["fileId"]))?;
         kg_post(
             &s,
@@ -718,14 +943,92 @@ async fn kugou_write(
 mod tests {
     use super::*;
     #[test]
+    fn qishui_nested_media_retains_precise_song_and_album_ids() {
+        let raw = json!({"entity":{"media":{"track_entity":{
+            "base_info":{"id":9007199254740993u64,"name":"Test","duration_ms":30100},
+            "related_info":{"artist_links":[{"display_name":"A"}],"album_link":{"id":9007199254740995u64,"name":"B"}}
+        }}}});
+        let row = track("qishui", &raw);
+        assert_eq!(row["id"], "9007199254740993");
+        assert_eq!(row["albumId"], "9007199254740995");
+        assert_eq!(row["artist"], "A");
+        assert_eq!(row["name"], "Test");
+    }
+    #[test]
+    fn grouped_kugou_collections_and_offsets_match_the_renderer() {
+        let lists = kg_playlists(&json!({"data":{"info":{
+            "collect":[{"global_collection_id":"collection_1_2_77_4"}],
+            "love":[{"listname":"我喜欢的音乐","list_create_listid":34}],
+            "self":[{"listid":77},{"list_id":15}]
+        }}}));
+        assert_eq!(lists.len(), 3);
+        assert_eq!(lists[0]["id"], "77");
+        assert_eq!(kg_favorite_id(&lists).unwrap(), 34);
+        let page = kg_page(
+            &json!({"data":{"count":7,"info":{"file":[
+                {"hash":"1"},{"hash":"2","fileid":"23"},{"hash":"3"}
+            ]}}}),
+            3,
+            4,
+        )
+        .unwrap();
+        assert_eq!(page.tracks[0]["fileId"], "23");
+        assert_eq!(page.next, 6);
+        assert!(page.more);
+        assert!(kg_page(&json!({"data":{}}), 50, 0).is_err());
+    }
+
+    #[tokio::test]
+    async fn kugou_finds_the_file_id_for_unlike_and_leaves_unchecked_hashes_unknown() {
+        let mut offsets = Vec::new();
+        let (found, complete) = scan_favorites(&["abc", "unknown"], |offset| {
+            offsets.push(offset);
+            async move {
+                let hash = if offset == 950 { "ABC" } else { "other" };
+                kg_page(
+                    &json!({"data":{"count":1000,"file":[{"hash":hash,"fileid":31}]}}),
+                    50,
+                    offset,
+                )
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(&offsets[..2], &[0, 950]);
+        assert_eq!(offsets.len(), 12);
+        assert_eq!(found["abc"]["fileId"], 31);
+        assert!(!complete);
+        assert!(!found.contains_key("unknown"));
+    }
+    #[test]
     fn search_and_playlist_keep_playback_identifiers() {
+        assert_eq!(
+            playlist("qishui", &json!({"id":9007199254740993u64}))["id"],
+            "9007199254740993"
+        );
         let song = track(
             "qq",
             &json!({"musicData":{"id":42,"mid":"test","file":{"media_mid":"media"},"interval":60}}),
         );
         assert_eq!(song["songId"], 42);
+        assert_eq!(song["qqId"], 42);
+        let old = track(
+            "qq",
+            &json!({"track_info":{"songid":45,"songmid":"m","singer":[{"mid":"a"}]}}),
+        );
+        assert_eq!(old["qqId"], 45);
+        assert_eq!(old["artistMid"], "a");
+        assert_eq!(old["id"], "m");
         assert_eq!(song["mediaMid"], "media");
         assert_eq!(song["duration"], 60000);
+        assert_eq!(
+            comment_time_ms(&json!({"time":"1700000000"})),
+            1700000000000
+        );
+        assert_eq!(
+            comment_time_ms(&json!({"create_time":1700000000000u64})),
+            1700000000000
+        );
         let kg = track(
             "kugou",
             &json!({"FileHash":"test","MixSongID":21,"Duration":30}),

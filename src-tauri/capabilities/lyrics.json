@@ -1,6 +1,6 @@
 {
   "identifier": "desktop-lyrics",
-  "description": "Allow only dragging the lyrics overlay.",
+  "description": "Allow the lyrics overlay to move and control its own pointer capture.",
   "local": true,
   "remote": {
     "urls": [
@@ -11,6 +11,7 @@
     "lyrics"
   ],
   "permissions": [
-    "allow-move-lyrics"
+    "allow-move-lyrics",
+    "allow-lyrics-pointer-capture"
   ]
 }

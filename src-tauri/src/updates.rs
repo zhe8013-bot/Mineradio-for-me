@@ -29,6 +29,32 @@ fn publish(
     value
 }
 #[tauri::command]
+pub fn open_update_page(url: String) -> Result<Value, String> {
+    let target = url::Url::parse(url.trim()).map_err(|_| "无效的更新链接")?;
+    if url.len() > 2048
+        || target.scheme() != "https"
+        || target.host().is_none()
+        || !target.username().is_empty()
+        || target.password().is_some()
+    {
+        return Err("无效的更新链接".into());
+    }
+    #[cfg(windows)]
+    {
+        let explorer =
+            std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到系统目录")?)
+                .join("explorer.exe");
+        std::process::Command::new(explorer)
+            .arg(target.as_str())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(json!({"ok":true}))
+    }
+    #[cfg(not(windows))]
+    Err("仅支持 Windows".into())
+}
+
+#[tauri::command]
 pub async fn trial_update(
     win: WebviewWindow,
     core: State<'_, Arc<DesktopCore>>,

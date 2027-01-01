@@ -42,8 +42,12 @@ function applyMineradioCacheSettings(snapshot) {
   var restartButton = mineradioCacheStorageNode('cache-storage-restart');
   if (restartButton) restartButton.hidden = !settings.restartRequired;
   if (settings.trial) {
-    setMineradioCacheStorageText('cache-storage-note', (settings.restartRequired ? '歌词目录已切换，重启后切换节拍目录。' : '') +
-      '试用版保留独立的 WebView2 数据目录。C 盘禁用节拍磁盘缓存，可选择其他盘。');
+    var note = settings.unavailableRoot ? '原目录不可用，已回退到默认目录。' : '';
+    if (settings.restartRequired) {
+      note += '新歌词和壁纸缓存已切换。重启后切换网络缓存' + (settings.beatmapsOverridden ? '' : '和节拍缓存') + '。';
+    }
+    if (settings.beatmapsOverridden) note += '节拍目录由环境变量指定。';
+    setMineradioCacheStorageText('cache-storage-note', note + '登录和设置保留在原目录。C 盘仅使用内存节拍缓存。');
     return;
   }
   setMineradioCacheStorageText(
@@ -54,32 +58,43 @@ function applyMineradioCacheSettings(snapshot) {
   );
 }
 
+var cacheSettingsRevision = 0;
+var cacheSettingsSaving = false;
 function refreshMineradioCacheSettings() {
+  if (cacheSettingsSaving) return Promise.resolve();
+  var revision = ++cacheSettingsRevision;
   if (!window.desktopWindow || typeof window.desktopWindow.getCacheSettings !== 'function') {
     applyMineradioCacheSettings({ ok: false, error: '仅桌面版支持本地缓存路径设置' });
     return Promise.resolve();
   }
   setMineradioCacheStorageText('cache-storage-total', '正在统计...');
-  return window.desktopWindow.getCacheSettings().then(applyMineradioCacheSettings).catch(function (error) {
-    applyMineradioCacheSettings({ ok: false, error: error && error.message || '读取失败' });
+  return window.desktopWindow.getCacheSettings().then(function (snapshot) {
+    if (revision === cacheSettingsRevision) applyMineradioCacheSettings(snapshot);
+  }).catch(function (error) {
+    if (revision === cacheSettingsRevision) applyMineradioCacheSettings({ ok: false, error: error && error.message || '读取失败' });
   });
 }
 
 function chooseMineradioCacheRoot() {
   if (!window.desktopWindow || typeof window.desktopWindow.chooseCacheDirectory !== 'function') return;
-  window.desktopWindow.chooseCacheDirectory().then(function (choice) {
+  if (cacheSettingsSaving) return;
+  cacheSettingsSaving = true;
+  return window.desktopWindow.chooseCacheDirectory().then(function (choice) {
     if (!choice || !choice.ok || choice.canceled || !choice.rootPath) return;
+    ++cacheSettingsRevision;
     return window.desktopWindow.setCacheSettings({ rootPath: choice.rootPath });
   }).then(function (snapshot) {
     if (snapshot) applyMineradioCacheSettings(snapshot);
   }).catch(function (error) {
     applyMineradioCacheSettings({ ok: false, error: error && error.message || '保存失败' });
-  });
+  }).finally(function () { cacheSettingsSaving = false; });
 }
 
 function restartMineradioForCachePath() {
   if (!window.desktopWindow || typeof window.desktopWindow.restartApp !== 'function') return;
-  window.desktopWindow.restartApp();
+  return window.desktopWindow.restartApp().catch(function (error) {
+    setMineradioCacheStorageText('cache-storage-note', '重启失败，请手动重启。' + (error && error.message || ''));
+  });
 }
 
-setTimeout(refreshMineradioCacheSettings, 450);
+setTimeout(function () { if (!cacheSettingsRevision) refreshMineradioCacheSettings(); }, 450);

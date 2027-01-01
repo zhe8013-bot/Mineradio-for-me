@@ -156,16 +156,23 @@ pub fn normalize_beat_map(
     map: &Value,
 ) -> NormalizedTrackProfile {
     let raw_grid_step = as_f64(map.get("gridStep"), 0.0);
-    let raw_beats = map
-        .get("cameraBeats")
-        .or_else(|| map.get("beats"))
-        .or_else(|| map.get("kicks"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let duration = as_f64(map.get("duration"), 0.0);
+    let raw_beats = ["cameraBeats", "beats", "kicks"]
+        .iter()
+        .filter_map(|key| map.get(*key)?.as_array())
+        .find(|events| !events.is_empty())
+        .map_or(&[][..], Vec::as_slice);
 
     let beats: Vec<BeatEvent> = raw_beats
         .iter()
+        .filter(|event| {
+            let time = match event {
+                Value::Array(row) => as_f64(row.first(), -1.0),
+                Value::Object(obj) => as_f64(obj.get("time"), -1.0),
+                _ => event.as_f64().unwrap_or(-1.0),
+            };
+            time >= 0.0 && (duration <= 0.0 || time <= duration)
+        })
         .enumerate()
         .map(|(i, v)| normalize_beat(v, i, raw_grid_step))
         .collect();
@@ -231,7 +238,7 @@ pub fn normalize_beat_map(
     );
 
     let last_beat = beats.last().map(|b| b.time).unwrap_or(0.0);
-    let duration = as_f64(map.get("duration"), 0.0).max(last_beat);
+    let duration = duration.max(last_beat);
     let bpm = if step > 0.0 {
         (60.0 / step * 10.0).round() / 10.0
     } else {

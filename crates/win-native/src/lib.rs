@@ -1,6 +1,9 @@
 pub mod dwm_surface;
 pub mod icon_layer;
+#[cfg(windows)]
+pub mod lyrics;
 pub mod memory;
+mod wallpaper_audio;
 pub mod wallpaper_library;
 pub mod workerw;
 

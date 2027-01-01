@@ -378,13 +378,13 @@ function renderAudioRouteWorkflowEdgesForRoot(root, tempPoint) {
   var sourceOut = root.querySelector('[data-audio-route-source="player"]');
   var sourcePoint = audioRoutePointForPort(sourceOut, root);
   var primaryPort = audioRoutePortByAttr(root, 'data-output-primary-target', audioOutputDeviceId || '');
-  appendAudioRoutePath(svg, sourcePoint, audioRoutePointForPort(primaryPort, root), 'workflow-link active primary');
+  appendAudioRoutePath(svg, sourcePoint, audioRoutePointForPort(primaryPort, root), audioOutputRouteConfirmed() ? 'workflow-link active primary' : 'workflow-link pending primary');
   normalizeAudioOutputIdList(audioOutputMirrorDeviceIds).forEach(function (id) {
     if (!id || id === (audioOutputDeviceId || '')) return;
     appendAudioRoutePath(svg, sourcePoint, audioRoutePointForPort(audioRoutePortByAttr(root, 'data-output-mirror-target', id), root), audioOutputMirrorRouteClass(id));
   });
   if (audioInputBridgeState && audioInputBridgeState.enabled && audioInputBridgeState.deviceId) {
-    appendAudioRoutePath(svg, sourcePoint, audioRoutePointForPort(audioRoutePortByAttr(root, 'data-input-bridge-target', audioInputBridgeState.deviceId), root), 'workflow-link active bridge');
+    appendAudioRoutePath(svg, sourcePoint, audioRoutePointForPort(audioRoutePortByAttr(root, 'data-input-bridge-target', audioInputBridgeState.deviceId), root), audioOutputRouteConfirmed() ? 'workflow-link active bridge' : 'workflow-link pending bridge');
   }
   if (audioRouteWorkflowDrag && audioRouteWorkflowDrag.root === root && tempPoint) {
     appendAudioRoutePath(svg, audioRoutePointForPort(audioRouteWorkflowDrag.port, root), tempPoint, 'workflow-link temp');
@@ -565,7 +565,7 @@ function audioOutputMirrorStatusText(id, active, disabled) {
 function readAudioInputBridgePreference() {
   try {
     var parsed = JSON.parse(localStorage.getItem(AUDIO_INPUT_BRIDGE_STORE_KEY) || '{}');
-    return { enabled: !!parsed.enabled, deviceId: String(parsed.deviceId || '') };
+    return { enabled: !!(parsed.enabled && parsed.deviceId && parsed.deviceId === audioOutputDeviceId), deviceId: String(parsed.deviceId || '') };
   } catch (e) {
     return { enabled: false, deviceId: '' };
   }
@@ -592,6 +592,8 @@ function audioInputDeviceLabel(device, index) {
   return device.label || ('输入设备 ' + (index + 1));
 }
 function audioOutputDeviceStatusText() {
+  if (audioOutputRouteFailed) return '输出接口切换失败，请重新选择';
+  if (audioOutputDeviceId && !audioOutputRouteConfirmed()) return '输出接口已保存，待播放时连接';
   if (audioInputBridgeState && audioInputBridgeState.enabled) {
     var bridgeDevice = audioOutputDeviceById(audioInputBridgeState.deviceId);
     return bridgeDevice ? ('已桥接到 ' + audioOutputDeviceLabel(bridgeDevice, 0)) : '输入桥接等待虚拟设备';
@@ -611,7 +613,11 @@ function renderAudioOutputDeviceUi() {
   if (!list) return;
   var outputs = [{ deviceId: '', label: '系统默认' }].concat(audioOutputDevices || []);
   var bridgeId = recommendedAudioInputBridgeDeviceId();
-  var bridgeEnabled = !!(audioInputBridgeState && audioInputBridgeState.enabled);
+  var confirmed = audioOutputRouteConfirmed();
+  var pendingText = audioOutputRouteFailed ? '连接失败' : '待连接';
+  var bridgeRequested = !!(audioInputBridgeState && audioInputBridgeState.enabled);
+  var bridgeEnabled = bridgeRequested && confirmed;
+  var bridgeStatus = bridgeEnabled ? '已接入' : (bridgeRequested ? pendingText : '未接入');
   var mirrorIds = normalizeAudioOutputIdList(audioOutputMirrorDeviceIds);
   var outputItems = outputs.map(function (device, index) {
     return {
@@ -646,8 +652,8 @@ function renderAudioOutputDeviceUi() {
     var id = device && device.deviceId ? String(device.deviceId) : '';
     var active = id === (audioOutputDeviceId || '');
     var virtualClass = device && device.deviceId && isVirtualMicOutputDevice(device) ? ' virtual' : '';
-    return '<button class="audio-route-node output workflow-node' + virtualClass + (active ? ' active connected' : '') + '" type="button" data-output-primary="' + escHtml(id) + '" title="' + escHtml(audioOutputDeviceLabel(device, index)) + '">' +
-      '<span class="flow-port in" data-output-primary-target="' + escHtml(id) + '" title="连接为主输出"></span><span class="route-node-icon">' + (id ? 'OUT' : 'SYS') + '</span><span class="route-node-text"><b>' + escHtml(audioOutputDeviceLabel(device, index)) + '</b><small>' + (active ? '主输出已连接' : '拖线连接主输出') + '</small></span>' +
+    return '<button class="audio-route-node output workflow-node' + virtualClass + (active ? (confirmed ? ' active connected' : ' pending') : '') + '" type="button" data-output-primary="' + escHtml(id) + '" title="' + escHtml(audioOutputDeviceLabel(device, index)) + '">' +
+      '<span class="flow-port in" data-output-primary-target="' + escHtml(id) + '" title="连接为主输出"></span><span class="route-node-icon">' + (id ? 'OUT' : 'SYS') + '</span><span class="route-node-text"><b>' + escHtml(audioOutputDeviceLabel(device, index)) + '</b><small>' + (active ? (confirmed ? '主输出已连接' : pendingText) : '拖线连接主输出') + '</small></span>' +
       '<span class="route-node-pulse"></span></button>';
   }).join('');
   var mirrorHtml = mirrorItems.map(function (item) {
@@ -683,12 +689,12 @@ function renderAudioOutputDeviceUi() {
           '<span class="route-board-title"><b>路由矩阵</b><small>Patch Bay</small></span>' +
           '<span class="route-board-badges"><span class="audio-route-chip active">主监听 ' + escHtml(activePrimary ? audioOutputDeviceLabel(activePrimary, 0) : '系统默认') + '</span>' +
           '<span class="audio-route-chip">镜像监听 ' + escHtml(mirrorStateLabel) + '</span>' +
-          '<span class="audio-route-chip' + (bridgeEnabled ? ' active' : '') + '">虚拟麦克风 ' + (bridgeEnabled ? '已接入' : '未接入') + '</span></span>' +
+          '<span class="audio-route-chip' + (bridgeEnabled ? ' active' : '') + '">虚拟麦克风 ' + bridgeStatus + '</span></span>' +
         '</div>' +
         '<div class="audio-route-lanes">' +
           '<div class="route-lane primary"><div class="route-lane-head"><span class="route-lane-index">01</span><span><b>主监听</b><small>播放器默认输出端</small></span><em class="route-lane-state">' + escHtml(activePrimary ? '已指定' : '系统默认') + '</em></div><div class="route-node-grid">' + primaryHtml + '</div></div>' +
           '<div class="route-lane mirror"><div class="route-lane-head"><span class="route-lane-index">02</span><span><b>镜像监听</b><small>实验功能：复制播放流到另一输出</small></span><em class="route-lane-state">' + escHtml(mirrorStateLabel) + '</em></div><div class="route-node-grid mirror-grid">' + (mirrorHtml || '<div class="audio-route-empty">没有可镜像的输出设备</div>') + '</div><div class="audio-route-note">镜像监听不是系统级多输出，可能有轻微延迟或因平台音源失效；直播/语音输入建议走虚拟声卡桥接。</div></div>' +
-          '<div class="route-lane bridge"><div class="route-lane-head"><span class="route-lane-index">03</span><span><b>虚拟麦克风</b><small>' + escHtml(inputHint || '游戏 / 语音软件从对应输入端接收') + '</small></span><em class="route-lane-state">' + escHtml(bridgeEnabled ? '已桥接' : '未接入') + '</em></div>' +
+          '<div class="route-lane bridge"><div class="route-lane-head"><span class="route-lane-index">03</span><span><b>虚拟麦克风</b><small>' + escHtml(inputHint || '游戏 / 语音软件从对应输入端接收') + '</small></span><em class="route-lane-state">' + bridgeStatus + '</em></div>' +
             '<div class="route-node-grid bridge-grid"><button class="audio-route-node bridge workflow-node' + (bridgeEnabled ? ' active connected' : '') + (!bridgeId ? ' disabled' : '') + '" type="button" data-input-bridge="' + escHtml(bridgeId) + '">' +
               '<span class="flow-port in" data-input-bridge-target="' + escHtml(bridgeId) + '" title="虚拟麦克风输入"></span><span class="route-node-icon">MIC</span><span class="route-node-text"><b>' + escHtml(bridgeLabel) + '</b><small>' + escHtml(bridgeEnabled ? '已送入虚拟输入链路' : (bridgeId ? '可接入虚拟输入链路' : '需要虚拟声卡线缆')) + '</small></span><span class="route-node-pulse"></span>' +
             '</button></div>' +
@@ -703,7 +709,7 @@ function renderAudioOutputDeviceUi() {
     '<button class="audio-output-summary-card" type="button" onclick="openAudioOutputWorkflowPanel()">' +
       '<span class="route-node-icon">MR</span>' +
       '<span class="audio-output-summary-copy"><b>' + escHtml(summaryText) + '</b><small>' +
-        escHtml((activePrimary ? '主输出已指定' : '主输出使用系统默认') + ' / 镜像监听 ' + mirrorStateLabel + ' / 桥接 ' + (bridgeEnabled ? '开启' : '关闭')) +
+        escHtml((activePrimary ? '主输出已指定' : '主输出使用系统默认') + ' / 镜像监听 ' + mirrorStateLabel + ' / 桥接 ' + bridgeStatus) +
       '</small></span>' +
       '<span class="audio-output-summary-action">路由</span>' +
     '</button>';
@@ -738,10 +744,8 @@ async function refreshAudioOutputDevices(showNotice) {
     var devices = await navigator.mediaDevices.enumerateDevices();
     audioOutputDevices = devices.filter(function (device) { return device && device.kind === 'audiooutput' && device.deviceId !== 'default'; });
     audioInputDevices = devices.filter(function (device) { return device && device.kind === 'audioinput' && device.deviceId !== 'default'; });
-    if (audioInputBridgeState && audioInputBridgeState.enabled && audioInputBridgeState.deviceId && !audioOutputDeviceById(audioInputBridgeState.deviceId)) {
-      audioInputBridgeState.enabled = false;
-      saveAudioInputBridgePreference();
-    }
+    // Enumeration can be permission-filtered. Only a failed sink switch
+    // establishes that a saved selection is no longer usable.
     renderAudioOutputDeviceUi();
     if (showNotice) showToast('输出接口已刷新');
   } catch (e) {
@@ -782,9 +786,11 @@ async function applyAudioOutputMirrorSink(mirror, sinkId) {
   try {
     markAudioOutputMirrorRuntime(sinkId, 'sink-pending', '正在选择设备');
     await mirror.setSinkId(sinkId);
+    if (audioOutputMirrorElements[sinkId] !== mirror) return false;
     markAudioOutputMirrorRuntime(sinkId, 'sink-ready', '设备已选');
     return true;
   } catch (e) {
+    if (audioOutputMirrorElements[sinkId] !== mirror) return false;
     markAudioOutputMirrorRuntime(sinkId, 'sink-error', audioOutputMirrorReadableError(e));
     console.warn('[AudioOutputMirror]', e);
     return false;
@@ -813,6 +819,9 @@ function syncAudioOutputMirrors(reason) {
   Object.keys(audioOutputMirrorElements || {}).forEach(function (id) {
     if (ids.indexOf(id) < 0) removeAudioOutputMirror(id);
   });
+  // A mirror plays the raw stream, bypassing the main Web Audio gain stage.
+  var outputGain = gainNode && audioCtx && audioSourceMedia === audio ? gainNode.gain.value : 1;
+  var mirrorVolume = Math.max(0, Math.min(1, audio.volume * outputGain));
   ids.forEach(function (id) {
     var mirror = audioOutputMirrorElements[id];
     if (!mirror) {
@@ -820,7 +829,7 @@ function syncAudioOutputMirrors(reason) {
       mirror.crossOrigin = 'anonymous';
       mirror.preload = 'auto';
       mirror.muted = !!audio.muted;
-      mirror.volume = audio.volume;
+      mirror.volume = mirrorVolume;
       mirror.playbackRate = audio.playbackRate || 1;
       audioOutputMirrorElements[id] = mirror;
     }
@@ -838,7 +847,7 @@ function syncAudioOutputMirrors(reason) {
     if ((mirror.currentSrc || mirror.src || '') !== src) {
       try { mirror.src = src; mirror.load(); } catch (e) { }
     }
-    try { mirror.muted = !!audio.muted; mirror.volume = audio.volume; mirror.playbackRate = audio.playbackRate || 1; } catch (e) { }
+    try { mirror.muted = !!audio.muted; mirror.volume = mirrorVolume; mirror.playbackRate = audio.playbackRate || 1; } catch (e) { }
     try {
       if (isFinite(audio.currentTime) && Math.abs((mirror.currentTime || 0) - audio.currentTime) > 0.22) {
         mirror.currentTime = audio.currentTime;
@@ -854,8 +863,10 @@ function syncAudioOutputMirrors(reason) {
       var p = mirror.play();
       if (p && p.then) {
         p.then(function () {
+          if (audioOutputMirrorElements[id] !== mirror || mirror.paused) return;
           markAudioOutputMirrorRuntime(id, 'playing', '已确认');
         }).catch(function (e) {
+          if (audioOutputMirrorElements[id] !== mirror || audio.paused) return;
           markAudioOutputMirrorRuntime(id, 'play-error', audioOutputMirrorReadableError(e));
           console.warn('[AudioOutputMirror] play failed:', e);
         });
@@ -868,71 +879,80 @@ function syncAudioOutputMirrors(reason) {
     audioOutputMirrorSyncTimer = setInterval(function () { syncAudioOutputMirrors('clock'); }, 2200);
   }
 }
-async function applyAudioOutputDevice(media) {
-  var sinkId = audioOutputDeviceId || '';
-  var hasTarget = !!(media || audioCtx || uiSfxCtx);
-  var mediaResult = null;
-  var contextResult = null;
-  var sfxResult = null;
-  var errors = [];
-  async function applySink(target, label) {
-    if (!target) return null;
-    if (typeof target.setSinkId !== 'function') return false;
-    try {
-      await target.setSinkId(sinkId);
-      return true;
-    } catch (e) {
-      errors.push({ label: label, error: e });
-      return false;
-    }
-  }
-  bindAudioOutputMirrorEvents(media);
-  mediaResult = await applySink(media, 'audio');
-  contextResult = await applySink(audioCtx, 'audio-context');
-  sfxResult = await applySink(uiSfxCtx, 'ui-sfx');
-  var webAudioRouteActive = !!(audioReady && audioCtx && gainNode);
-  var ok = webAudioRouteActive ? contextResult === true : (mediaResult === true || contextResult === true);
-  if (sfxResult === true && !webAudioRouteActive && !media) ok = true;
-  syncAudioOutputMirrors('apply-device');
-  if (ok) {
-    renderAudioOutputDeviceUi();
-    return true;
-  }
-  if (!hasTarget) {
-    renderAudioOutputDeviceUi();
-    return null;
-  }
-  if (errors.length) {
-    console.warn('[AudioOutput]', errors);
-    if (errors.some(function (item) { return item.error && item.error.name === 'NotFoundError'; })) {
-      audioOutputDeviceId = '';
-      saveAudioOutputDevicePreference();
-    }
-  }
-  renderAudioOutputDeviceUi();
-  return false;
+// Device selection and playback startup both change the same sinks. Serialize
+// them so an older setSinkId cannot complete after a more recent selection.
+var audioOutputQueue = Promise.resolve();
+var audioOutputConfirmedTarget = null;
+var audioOutputRouteFailed = false;
+function audioOutputTarget(media) {
+  if (!media) return null;
+  if (audioCtx && (media.__mineradioPreparedAudioGraph ||
+      (audioReady && gainNode && audioSourceMedia === media))) return audioCtx;
+  // A captureStream analysis graph has a silent destination.
+  return media;
 }
-function setAudioOutputDevice(deviceId, showNotice) {
-  audioOutputDeviceId = String(deviceId || '');
-  var requestedDeviceId = audioOutputDeviceId;
-  if (!requestedDeviceId || requestedDeviceId !== (audioInputBridgeState && audioInputBridgeState.deviceId || '')) {
-    if (audioInputBridgeState && audioInputBridgeState.enabled) {
-      audioInputBridgeState.enabled = false;
-      saveAudioInputBridgePreference();
-    }
+function audioOutputRouteConfirmed() {
+  return !!audioOutputConfirmedTarget && audioOutputConfirmedTarget === audioOutputTarget(audio);
+}
+async function routeAudioSink(target, sinkId) {
+  if (!target) return null;
+  if (target.sinkId === sinkId) return true;
+  if (typeof target.setSinkId !== 'function') return !sinkId;
+  try {
+    await target.setSinkId(sinkId);
+    return true;
+  } catch (error) {
+    console.warn('[AudioOutput]', error);
+    return false;
   }
-  audioOutputMirrorDeviceIds = normalizeAudioOutputIdList(audioOutputMirrorDeviceIds).filter(function (id) { return id !== requestedDeviceId; });
-  saveAudioOutputMirrorPreference();
-  saveAudioOutputDevicePreference();
-  renderAudioOutputDeviceUi();
-  Promise.resolve(applyAudioOutputDevice(audio)).then(function (ok) {
-    if (!showNotice) return;
-    if (!requestedDeviceId) showToast('已切回系统默认输出');
-    else if (ok === true) showToast('输出接口已切换');
+}
+function applyAudioOutputDevice(media, selection) {
+  async function apply() {
+    if (selection) media = audio;
+    var sinkId = selection ? selection.id : (audioOutputDeviceId || '');
+    var target = audioOutputTarget(media);
+    bindAudioOutputMirrorEvents(media);
+    var ok = await routeAudioSink(target, sinkId);
+    // Preloading another deck must not confirm or invalidate the current one.
+    if (!selection && (media !== audio || target !== audioOutputTarget(audio))) return ok;
+    if (selection && ok !== false) {
+      audioOutputDeviceId = sinkId;
+      if (selection.bridge) audioInputBridgeState = selection.bridge;
+      else if (audioInputBridgeState.deviceId !== sinkId) audioInputBridgeState.enabled = false;
+      audioOutputMirrorDeviceIds = normalizeAudioOutputIdList(audioOutputMirrorDeviceIds)
+        .filter(function (id) { return id !== sinkId; });
+      saveAudioOutputDevicePreference();
+      saveAudioInputBridgePreference();
+      saveAudioOutputMirrorPreference();
+    }
+    if (ok !== false || !selection || sinkId === audioOutputDeviceId) {
+      audioOutputConfirmedTarget = ok ? target : null;
+      audioOutputRouteFailed = ok === false;
+    }
+    if (ok !== false) {
+      // UI sounds and preloaded tracks follow the primary, never confirm it.
+      var preload = typeof albumGaplessState !== 'undefined' && albumGaplessState && albumGaplessState.preload;
+      await Promise.all([
+        routeAudioSink(uiSfxCtx, sinkId),
+        preload && preload.media !== media && routeAudioSink(preload.media, sinkId)
+      ]);
+    }
+    syncAudioOutputMirrors('apply-device');
+    renderAudioOutputDeviceUi();
+    return ok;
+  }
+  audioOutputQueue = audioOutputQueue.then(apply, apply);
+  return audioOutputQueue;
+}
+async function setAudioOutputDevice(deviceId, showNotice) {
+  var id = String(deviceId || '');
+  var ok = await applyAudioOutputDevice(audio, { id: id });
+  if (showNotice) {
+    if (ok === false) showToast('输出接口切换失败，请检查设备或权限');
     else if (ok === null) showToast('输出接口已保存，播放时自动启用');
-    else if (audioReady && audioCtx && typeof audioCtx.setSinkId !== 'function') showToast('当前内核不支持频谱输出实时切换，已保存选择');
-    else showToast('当前输出接口暂不可用，已保存选择');
-  });
+    else showToast(id ? '输出接口已切换' : '已切回系统默认输出');
+  }
+  return ok;
 }
 function toggleAudioOutputMirrorDevice(deviceId) {
   deviceId = String(deviceId || '');
@@ -962,31 +982,23 @@ function toggleAudioOutputMirrorDevice(deviceId) {
   renderAudioOutputDeviceUi();
   syncAudioOutputMirrors('mirror-toggle');
 }
-function setAudioInputBridgeDevice(deviceId, showNotice) {
+async function setAudioInputBridgeDevice(deviceId, showNotice) {
   deviceId = String(deviceId || '');
   if (!deviceId) {
     if (showNotice) showToast('未检测到虚拟麦克风线缆输出端');
     renderAudioOutputDeviceUi();
-    return;
+    return false;
   }
-  var wasEnabled = !!(audioInputBridgeState && audioInputBridgeState.enabled && audioInputBridgeState.deviceId === deviceId);
-  audioInputBridgeState = { enabled: !wasEnabled, deviceId: deviceId };
-  saveAudioInputBridgePreference();
-  if (audioInputBridgeState.enabled) {
-    audioOutputDeviceId = deviceId;
-    audioOutputMirrorDeviceIds = normalizeAudioOutputIdList(audioOutputMirrorDeviceIds).filter(function (id) { return id !== deviceId; });
-    saveAudioOutputMirrorPreference();
-    saveAudioOutputDevicePreference();
-    Promise.resolve(applyAudioOutputDevice(audio)).then(function () {
-      if (showNotice) showToast('已连接到虚拟麦克风桥接');
-    });
-  } else {
-    if (audioOutputDeviceId === deviceId) {
-      audioOutputDeviceId = '';
-      saveAudioOutputDevicePreference();
-      Promise.resolve(applyAudioOutputDevice(audio));
-    }
-    if (showNotice) showToast('已关闭虚拟麦克风桥接');
+  var enable = !(audioInputBridgeState.enabled && audioInputBridgeState.deviceId === deviceId);
+  var ok = await applyAudioOutputDevice(audio, {
+    id: enable ? deviceId : '',
+    bridge: { enabled: enable, deviceId: deviceId }
+  });
+  if (showNotice) {
+    if (ok === false) showToast(enable ? '虚拟麦克风连接失败，请检查设备或权限' : '切回系统默认输出失败');
+    else if (!enable) showToast('已关闭虚拟麦克风桥接');
+    else if (ok === null) showToast('虚拟麦克风已保存，播放时尝试连接');
+    else showToast('已连接到虚拟麦克风桥接');
   }
-  renderAudioOutputDeviceUi();
+  return ok;
 }

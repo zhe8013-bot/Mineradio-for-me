@@ -47,25 +47,51 @@ fn builtins(dir: &Path, engine: Option<&PathBuf>) -> Option<PathBuf> {
 
 #[tauri::command]
 pub async fn scene_resources(
+    win: tauri::WebviewWindow,
     api: State<'_, Arc<ServerState>>,
     mounted: State<'_, Arc<Mounted>>,
     options: Value,
 ) -> Result<tauri::ipc::Response, String> {
+    let display = matches!(options["action"].as_str(), Some("open" | "display"));
+    #[cfg(windows)]
+    let device = if display {
+        win.current_monitor()
+            .ok()
+            .flatten()
+            .and_then(|m| m.name().cloned())
+    } else {
+        None
+    };
+    #[cfg(not(windows))]
+    let _ = (win, display);
     let mount = mounted.inner().clone();
     let api = api.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || dispatch(&mount, &api, options))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        let fps = device
+            .as_deref()
+            .and_then(mineradio_win_native::resources::display_fps)
+            .unwrap_or(60);
+        #[cfg(not(windows))]
+        let fps = 60;
+        dispatch(&mount, &api, options, fps)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn dispatch(
     mount: &Mounted,
     api: &ServerState,
     options: Value,
+    fps: u32,
 ) -> Result<tauri::ipc::Response, String> {
-    let mut slot = mount.current.lock().map_err(|_| "SCENE_SESSION_CLOSED")?;
     let action = options["action"].as_str().unwrap_or_default();
     let response = |v: Value| Ok(tauri::ipc::Response::new(v.to_string()));
+    if action == "display" {
+        return response(json!({"ok":true,"displayFps":fps}));
+    }
+    let mut slot = mount.current.lock().map_err(|_| "SCENE_SESSION_CLOSED")?;
     if action == "open" {
         let id = options["id"].as_str().ok_or("SCENE_INVALID")?;
         let files = api.wallpaper_files.read().unwrap();
@@ -102,7 +128,13 @@ fn dispatch(
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .unwrap_or_default()
             .as_millis();
-        let reply = json!({"ok":true,"sessionId":session,"project":project,"packagePath":file.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/"),"key":format!("{id}:{}:{updated}",meta.len()),"hasBuiltins":builtin.is_some(),"displayFps":60});
+        let package = file
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let reply = json!({"ok":true,"sessionId":session,"project":project,"packagePath":package,
+            "key":format!("{id}:{package}:{}:{updated}",meta.len()),"hasBuiltins":builtin.is_some(),"displayFps":fps});
         *slot = Some(Arc::new(Resources {
             id: session,
             root: root.clone(),

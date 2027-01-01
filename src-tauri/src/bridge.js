@@ -28,6 +28,29 @@
   };
 
   let sceneId = '';
+  // A drag can produce many updates while the native host is still starting.
+  // Serialize each stream and keep only its latest unsent value.
+  function sceneUpdater(action) {
+    let pending;
+    let sending = false;
+    return async options => {
+      if (!sceneId || options?.sessionId !== sceneId) return;
+      pending = options;
+      if (sending) return;
+      sending = true;
+      try {
+        while (pending) {
+          const next = pending;
+          pending = null;
+          if (next.sessionId !== sceneId) continue;
+          try { await invoke('scene_control', { action, options: next }); }
+          catch (error) {
+            if (next.sessionId === sceneId) console.warn('Wallpaper Engine', action, error);
+          }
+        }
+      } finally { sending = false; }
+    };
+  }
   let hostTimer;
   function notifyResident() {
     if (!sceneId || document.hidden) return;
@@ -40,6 +63,24 @@
     }, 90);
   }
   let cachedFxAutosave = window.__MINERADIO_INITIAL_FX_AUTOSAVE__ || null;
+  let pendingAutosave;
+  function saveAutosave(payload) {
+    cachedFxAutosave = payload || null;
+    const write = () => invoke('fx_autosave_save', { payload: payload || {} });
+    const task = pendingAutosave ? pendingAutosave.then(write, write) : write();
+    pendingAutosave = task;
+    const clear = () => { if (pendingAutosave === task) pendingAutosave = null; };
+    task.then(clear, clear);
+    return task;
+  }
+  async function afterAutosave(action) {
+    window.flushLyricLayoutSave?.();
+    if (pendingAutosave) {
+      try { await pendingAutosave; }
+      catch { window.showToast?.('视觉设置写入磁盘失败，请检查数据目录权限'); }
+    }
+    return action();
+  }
   const normalizeLocal = result => ({
     ...result,
     tracks: (result.tracks || []).map(track => ({
@@ -56,33 +97,56 @@
   const channel = new BroadcastChannel('mineradio-lyrics');
   let latestLyrics;
   let pendingLyrics;
+  let appliedY;
+  function mergeLyrics(previous, next) {
+    if (!next.enabled || !previous?.enabled) return next;
+    const merged = { ...next };
+    if (next.customFont && !next.customFont.dataUrl && next.customFont.id === previous.customFont?.id) {
+      merged.customFont = previous.customFont;
+    }
+    if (!('beatMap' in next) && next.beatMapKey === previous.beatMapKey && 'beatMap' in previous) {
+      merged.beatMap = previous.beatMap;
+    }
+    return merged;
+  }
   let updating = false;
   async function updateLyrics(payload) {
     if (!payload.enabled && !latestLyrics?.enabled) return;
-    latestLyrics = pendingLyrics = payload;
+    // Keep the full snapshot for a newly loaded overlay. Normal frames should
+    // only carry large font / beat data once, even when updates coalesce.
+    latestLyrics = mergeLyrics(latestLyrics, payload);
+    pendingLyrics = mergeLyrics(pendingLyrics, payload);
     if (updating) return;
     updating = true;
     try {
       while (pendingLyrics) {
         const next = pendingLyrics;
         pendingLyrics = null;
-        await invoke('desktop_lyrics', { payload: next });
+        const reposition = next.enabled && Number.isFinite(next.y) &&
+          (appliedY == null || Math.abs(next.y - appliedY) > 0.001);
+        await invoke('desktop_lyrics', { payload: next, reposition });
+        if (!next.enabled) appliedY = undefined;
+        else if (reposition) appliedY = next.y;
       }
     } finally { updating = false; }
   }
   channel.onmessage = ({ data }) => {
     if (data.event === 'ready' && latestLyrics) updateLyrics(latestLyrics);
+    if (data.event === 'desktop-lyrics-enabled-state' && data.detail?.enabled === false) {
+      updateLyrics({ enabled: false });
+    }
     if (['desktop-lyrics-lock-state', 'desktop-lyrics-enabled-state'].includes(data.event)) {
       emitState(data.event, data.detail);
     }
   };
 
   // Resize callbacks and fullscreen replies can arrive out of order.
-  let stateRevision = 0;
+  let latestState;
   const withWindowState = async (promise) => {
-    const revision = ++stateRevision;
+    latestState = promise;
     const state = await promise;
-    if (revision === stateRevision && state && typeof state === 'object') {
+    if (promise !== latestState) return latestState;
+    if (state && typeof state === 'object') {
       emitState('window-state', state);
     }
     return state;
@@ -100,7 +164,11 @@
     toggleMaximize: () => withWindowState(invoke('desktop_window_toggle_maximize')),
     toggleFullscreen: () => withWindowState(invoke('desktop_window_toggle_fullscreen')),
     exitFullscreenWindowed: () => withWindowState(invoke('desktop_window_exit_fullscreen_windowed')),
-    getState: () => invoke('desktop_window_get_state'),
+    getState: async () => {
+      const pending = latestState;
+      const state = await invoke('desktop_window_get_state');
+      return pending === latestState ? state : latestState;
+    },
     getGpuDiagnostics: async () => {
       const canvas = document.createElement('canvas');
       const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
@@ -118,7 +186,7 @@
     },
     getMemorySnapshot: () => invoke('memory_get_snapshot'),
     configureMemoryReduct: config => invoke('memory_configure', { config }),
-    trimAppMemory: () => invoke('memory_trim_app'),
+    trimAppMemory: options => invoke('memory_trim_app', { reason: options?.reason || 'renderer' }),
     purgeSystemMemory: options => invoke('memory_purge', { options: options || {} }),
     getCacheSettings: () => invoke('cache_settings', { choose: false }),
     chooseCacheDirectory: () => invoke('cache_settings', { choose: true }),
@@ -141,8 +209,8 @@
     // same verified DWM source. There is no browser capture handshake.
     nativeWallpaperGlass: true,
     activateWallpaperEngineDwmSurface: options => invoke('scene_control', { action: 'activate', options }),
-    updateWallpaperEngineGlassSurface: options => { invoke('scene_control', { action: 'glass', options }).catch(() => {}); },
-    updateWallpaperEngineVisualSettings: options => { invoke('scene_control', { action: 'visual', options }).catch(() => {}); },
+    updateWallpaperEngineGlassSurface: sceneUpdater('glass'),
+    updateWallpaperEngineVisualSettings: sceneUpdater('visual'),
     reportWallpaperEnginePointerActivity: options => { invoke('scene_control', { action: 'pointer', options }).catch(() => {}); },
     stopWallpaperEngineScene: options => {
       if (options?.all || options?.sessionId === sceneId) sceneId = '';
@@ -162,9 +230,11 @@
     reorderBuiltInPlaylistTrack: (id, fromIndex, toIndex) => mutatePlaylist('built_in_playlist_reorder_track', { id: String(id || ''), fromIndex: Number(fromIndex), toIndex: Number(toIndex) }),
     readLyricCache: key => invoke('lyric_cache', { key }),
     writeLyricCache: (key, payload) => invoke('lyric_cache', { key, payload }),
-    close: (behavior) => invoke('desktop_window_close', { behavior: String(behavior || '') }),
-    getCloseBehavior: () => invoke('desktop_window_get_close_behavior'),
-    setCloseBehavior: (behavior) => invoke('desktop_window_set_close_behavior', { behavior: String(behavior || 'exit') }),
+    close: behavior => afterAutosave(() => invoke('desktop_window_close', { behavior: String(behavior || '') })),
+    getCloseBehavior: async () => ({ behavior: await invoke('desktop_window_get_close_behavior') }),
+    setCloseBehavior: async behavior => ({
+      ok: true, behavior: await invoke('desktop_window_set_close_behavior', { behavior: String(behavior || 'exit') })
+    }),
     getLoginEasterEggStatus: () => invoke('login_easter_egg_status'),
     unlockLoginEasterEgg: (value) => invoke('login_easter_egg_unlock', { value: String(value || '') }),
     resetLoginEasterEgg: () => invoke('login_easter_egg_reset'),
@@ -177,15 +247,12 @@
     clearQQMusicLogin: () => fetch('/api/qq/logout', { method: 'POST' }).then((r) => r.json()).catch(() => ({ ok: false })),
     clearKugouMusicLogin: () => fetch('/api/kugou/logout', { method: 'POST' }).then((r) => r.json()).catch(() => ({ ok: false })),
     clearQishuiMusicLogin: () => invoke('passport_cancel').then(() => fetch('/api/qishui/logout', { method: 'POST' })).then((r) => r.json()).catch(() => ({ ok: false })),
-    openUpdatePage: (url) => {
-      if (url) window.open(String(url), '_blank', 'noopener');
-      return Promise.resolve({ ok: true });
-    },
+    openUpdatePage: url => invoke('open_update_page', { url: String(url || '') }),
     getUpdateState: () => invoke('update_get_state'),
     downloadUpdate: () => invoke('trial_update', { install: false }),
     installUpdate: () => invoke('trial_update', { install: true }),
     onUpdateState: (cb) => listen('update-state', cb),
-    restartApp: () => invoke('restart_trial'),
+    restartApp: () => afterAutosave(() => invoke('restart_trial')),
     configureGlobalHotkeys: bindings => invoke('global_hotkeys', { bindings }),
     copyText: async text => {
       try { await navigator.clipboard.writeText(String(text)); return { ok: true }; }
@@ -198,15 +265,12 @@
     importJsonFile: () => invoke('fx_archive', { payload: null }),
     exportJsonFile: payload => invoke('fx_archive', { payload: payload || {} }),
     readCurrentFxAutosaveSync: () => ({ ok: true, payload: cachedFxAutosave }),
-    saveCurrentFxAutosaveSync: (payload) => {
-      cachedFxAutosave = payload || null;
-      invoke('fx_autosave_save', { payload: payload || {} }).catch(() => {});
-      return { ok: true };
+    saveCurrentFxAutosaveSync: payload => {
+      // WebView2 IPC is asynchronous. A queued write isn't a disk acknowledgement.
+      saveAutosave(payload).catch(error => console.warn('[FxAutosave] disk write failed', error));
+      return { pending: true };
     },
-    saveCurrentFxAutosave: (payload) => {
-      cachedFxAutosave = payload || null;
-      return invoke('fx_autosave_save', { payload: payload || {} });
-    },
+    saveCurrentFxAutosave: saveAutosave,
     onGlobalHotkey: (cb) => listen('global-hotkey', cb),
     setDesktopLyricsEnabled: (enabled, payload) => updateLyrics({ ...payload, enabled }),
     updateDesktopLyrics: updateLyrics,
@@ -261,6 +325,15 @@
     document.documentElement.classList.add('desktop-shell-root');
     document.body.classList.add('desktop-shell');
     const refresh = () => withWindowState(invoke('desktop_window_get_state')).catch(() => {});
+    let pendingRefresh;
+    window.addEventListener('mineradio:native-window-changed', () => {
+      if (pendingRefresh) return;
+      pendingRefresh = window.setTimeout(() => {
+        pendingRefresh = null;
+        refresh();
+        notifyResident();
+      }, 32);
+    });
     window.addEventListener('resize', () => { refresh(); notifyResident(); });
     window.addEventListener('focus', refresh);
     window.addEventListener('blur', refresh);

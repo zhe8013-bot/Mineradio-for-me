@@ -297,13 +297,16 @@ async function ensurePlaybackAudioGraph(reason) {
 function ensureUiSfxContext() {
   var AudioContextCtor = window.AudioContext || window.webkitAudioContext;
   if (!AudioContextCtor) return null;
-  if (!uiSfxCtx || uiSfxCtx.state === 'closed') uiSfxCtx = new AudioContextCtor();
-  applyAudioOutputDevice(audio);
+  if (!uiSfxCtx || uiSfxCtx.state === 'closed') {
+    try { uiSfxCtx = new AudioContextCtor({ sinkId: audioOutputDeviceId || '' }); }
+    catch (e) { return null; }
+  }
   if (uiSfxCtx.state === 'suspended' && uiSfxCtx.resume) uiSfxCtx.resume().catch(function () { });
   return uiSfxCtx;
 }
 
 function playShelfSelectTick(direction, variant) {
+  if (targetVolume <= 0.001 || (audio && audio.muted)) return;
   var nowMs = performance.now();
   var minGap = variant === 'row' ? 36 : 42;
   if (nowMs - lastShelfSelectSfxAt < minGap) return;
@@ -313,7 +316,7 @@ function playShelfSelectTick(direction, variant) {
   var dir = direction < 0 ? -1 : 1;
   var pitch = dir > 0 ? 1.035 : 0.965;
   var rowScale = variant === 'row' ? 0.74 : 1.0;
-  var volumeScale = 0.38 + Math.max(0, Math.min(1, targetVolume == null ? 0.65 : targetVolume)) * 0.62;
+  var volumeScale = Math.max(0, Math.min(1, targetVolume == null ? 0.65 : targetVolume));
   var t = ctx.currentTime + 0.002;
   var out = ctx.createGain();
   out.gain.setValueAtTime(0.0001, t);
@@ -457,12 +460,15 @@ function rampAudioOutputGain(value, durationMs) {
     return;
   }
   var from = currentAudioOutputGain();
+  var startingVolume = targetVolume;
   var started = performance.now();
   function tickAudioFade(nowMs) {
     if (serial !== audioFadeSerial) return;
     var t = durationMs ? clampRange((nowMs - started) / durationMs, 0, 1) : 1;
     var eased = 1 - Math.pow(1 - t, 3);
-    writeAudioOutputGain(from + (value - from) * eased);
+    // The fade is relative to the live volume, including a mute mid-ramp.
+    var level = from + (value - from) * eased;
+    writeAudioOutputGain(startingVolume > 0.001 ? level * targetVolume / startingVolume : 0);
     if (t < 1) audioElementFadeFrame = requestAnimationFrame(tickAudioFade);
     else audioElementFadeFrame = 0;
   }
@@ -580,7 +586,7 @@ function updateVolumeUi() {
 }
 function audioFadeSecondsLabel(ms) {
   ms = normalizeAudioFadeMs(ms, 0);
-  return (ms / 1000).toFixed(ms % 1000 ? 2 : 1).replace(/0$/, '') + 's';
+  return (ms / 1000) + 's';
 }
 function updateAudioFadeUi() {
   var fadeInSlider = document.getElementById('fade-in-slider');

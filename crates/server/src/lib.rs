@@ -368,14 +368,23 @@ async fn cuefield_transition(
     State(state): State<Arc<ServerState>>,
     Json(mut req): Json<TransitionRequest>,
 ) -> Json<Value> {
+    let (from, to) = (req.from_key.trim(), req.to_key.trim());
+    if from.is_empty() || to.is_empty() || from == to {
+        return Json(json!({"ok": false, "error": "CUEFIELD_INVALID_PAIR"}));
+    }
     if req.from_map.is_null() {
-        req.from_map = beatmap_cache::read_map(&state, &req.from_key);
+        req.from_map = beatmap_cache::read_map(&state, from);
     }
     if req.to_map.is_null() {
-        req.to_map = beatmap_cache::read_map(&state, &req.to_key);
+        req.to_map = beatmap_cache::read_map(&state, to);
     }
-    let plan = plan_transition(&req);
-    Json(serde_json::to_value(plan).unwrap_or_else(|_| json!({ "ok": false })))
+    if req.from_map.is_null() || req.to_map.is_null() {
+        return Json(json!({
+            "ok": false, "error": "CUEFIELD_CACHE_MISS",
+            "needFromMap": req.from_map.is_null(), "needToMap": req.to_map.is_null()
+        }));
+    }
+    Json(plan_transition(&req).playback_response())
 }
 
 async fn cuefield_feedback_get(State(state): State<Arc<ServerState>>) -> Json<Value> {
@@ -559,68 +568,6 @@ async fn netease_lyric(
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string(), "lyric": "" })),
-        )
-            .into_response(),
-    }
-}
-
-async fn netease_playlist_tracks(
-    State(state): State<Arc<ServerState>>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Response {
-    let Some(id) = q.get("id").filter(|s| !s.trim().is_empty()) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "Missing playlist id", "tracks": [] })),
-        )
-            .into_response();
-    };
-    match state.netease.playlist_detail(id).await {
-        Ok(v) => {
-            let pl = v.get("playlist").unwrap_or(&Value::Null);
-            let all = pl["tracks"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let total = all.len();
-            let offset = q
-                .get("offset")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            let requested = q
-                .get("limit")
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            let paged = requested > 0 || offset > 0;
-            let limit = if requested > 0 {
-                requested.min(1000)
-            } else if paged {
-                48
-            } else {
-                total
-            };
-            let tracks = all
-                .iter()
-                .skip(offset)
-                .take(limit)
-                .map(map_netease_song)
-                .collect::<Vec<_>>();
-            let next = offset.saturating_add(tracks.len());
-            Json(json!({
-                "playlist": {
-                    "id": id,
-                    "name": pl.get("name").and_then(Value::as_str).unwrap_or(""),
-                    "cover": pl.get("coverImgUrl").and_then(Value::as_str).unwrap_or(""),
-                    "trackCount": total,
-                },
-                "tracks": tracks, "total": total, "partial": paged, "offset":offset,
-                "limit":limit, "nextOffset":next, "hasMore":next<total,
-            }))
-            .into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string(), "tracks": [] })),
         )
             .into_response(),
     }
@@ -920,7 +867,6 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/search", get(netease_search))
         .route("/api/song/url", get(netease_song_url))
         .route("/api/lyric", get(netease_lyric))
-        .route("/api/playlist/tracks", get(netease_playlist_tracks))
         .route("/api/qq/login/status", get(qq_login_status))
         .route("/api/qq/logout", post(qq_logout).get(qq_logout))
         .route("/api/qq/search", get(qq_search))

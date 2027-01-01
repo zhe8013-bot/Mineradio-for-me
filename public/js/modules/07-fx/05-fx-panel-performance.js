@@ -192,6 +192,8 @@ function setPerformanceBackgroundMode(mode, silent) {
   saveLyricLayout({ user: true, reason: 'performanceBackground' });
   updateRenderPowerClasses();
   applyRendererPowerMode();
+  if (typeof wakeMainLoopFromBackground === 'function') wakeMainLoopFromBackground();
+  if (typeof configureMemoryReductFromFx === 'function') configureMemoryReductFromFx('background', false);
   if (next === 'keep') recoverVisualsAfterBackground('performance-background-keep');
   else if (next === 'release' && isDeepBackgroundMode()) trimRuntimeCaches('performance-release', true);
   if (!silent) {
@@ -333,7 +335,6 @@ function updateFxInputs() {
   updateLyricGlowControls();
   applyPlaylistPanelFxSettings();
   // 同步开关
-  document.getElementById('t-float').classList.toggle('on', fx.floatLayer);
   var floatToggle = document.getElementById('t-float');
   if (floatToggle) floatToggle.classList.toggle('on', fx.floatLayer);
   document.getElementById('t-cinema').classList.toggle('on', fx.cinema);
@@ -488,6 +489,17 @@ function resetFxSliderValue(id, key, btn) {
     fx[key] = fxDefaults[key];
   }
   setRange(id, fx[key]);
+  if (key === 'sonicAudioBandStart' || key === 'sonicAudioBandEnd') {
+    if (fx.sonicAudioBandEnd <= fx.sonicAudioBandStart) {
+      fx.sonicAudioBandStart = fxDefaults.sonicAudioBandStart;
+      fx.sonicAudioBandEnd = fxDefaults.sonicAudioBandEnd;
+    }
+    setRange('fx-sonicaudiobandstart', fx.sonicAudioBandStart);
+    setRange('fx-sonicaudiobandend', fx.sonicAudioBandEnd);
+  }
+  if (/^sonicAudio/.test(key) && typeof refreshSonicAudioMonitorUi === 'function') refreshSonicAudioMonitorUi();
+  if (/^sonicWorkshop/.test(key) && window.MineradioSonicWorkshop && MineradioSonicWorkshop.pushProperties) MineradioSonicWorkshop.pushProperties(true);
+  if (/^desktopLyrics(Size|Opacity|Y)$/.test(key)) pushDesktopLyricsState(true);
   if (key === 'coverResolution') applyCoverParticleResolution(fx[key], { reload: true });
   if (key === 'backgroundOpacity' || key === 'windowBackgroundOpacity' || key === 'backgroundGlassOpacity' || key === 'backgroundMediaCropX' || key === 'backgroundMediaCropY' || key === 'backgroundMediaZoom') updateCustomBackgroundControls();
   if (key === 'controlGlassChromaticOffset') applyControlGlassChromaticOffset();

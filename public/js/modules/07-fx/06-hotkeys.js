@@ -121,7 +121,16 @@ function executeHotkeyAction(actionKey, source) {
 }
 function desktopInteractionHotkeyHint() {
   var binding = hotkeySettings && hotkeySettings.global && hotkeySettings.global.toggleDesktopInteraction;
-  return binding ? ('按 ' + formatHotkey(binding) + ' 进入 / 退出完整桌面模式') : '可在热键设置中配置完整桌面模式切换';
+  if (binding && hotkeyGlobalStatus.toggleDesktopInteraction && hotkeyGlobalStatus.toggleDesktopInteraction.ok) {
+    return '按 ' + formatHotkey(binding) + ' 进入 / 退出完整桌面模式';
+  }
+  return desktopWallpaperRuntimeState.escapeShortcutRegistered === false
+    ? '全局热键不可用，可从托盘显示播放器退出' : '按 Esc 退出';
+}
+function registeredGlobalHotkey(combo) {
+  return HOTKEY_ACTIONS.find(function (item) {
+    return hotkeySettings.global[item.key] === combo && hotkeyGlobalStatus[item.key] && hotkeyGlobalStatus[item.key].ok;
+  });
 }
 function handleConfiguredLocalHotkey(e) {
   if (!hotkeySettings || !hotkeySettings.local || isTypingTarget(e.target)) return false;
@@ -129,6 +138,11 @@ function handleConfiguredLocalHotkey(e) {
   if (freeCamera && freeCamera.active && /^(KeyW|KeyA|KeyS|KeyD|KeyQ|KeyE|Space|ShiftLeft|ShiftRight|ControlLeft|ControlRight)$/.test(e.code)) return false;
   var combo = normalizeHotkeyEvent(e);
   if (!combo) return false;
+  if (registeredGlobalHotkey(combo)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
   var duplicate = hotkeyDuplicateMap('local');
   for (var i = 0; i < HOTKEY_ACTIONS.length; i++) {
     var action = HOTKEY_ACTIONS[i];
@@ -203,7 +217,11 @@ function ensureHotkeyModal() {
 function hotkeyStatusMarkup(scope, actionKey, binding, duplicate) {
   if (!binding) return '<span class="hotkey-status">未设置</span>';
   if (duplicate && duplicate[binding] > 1) return '<span class="hotkey-status conflict"><span class="source-icon">!</span>Mineradio 内部重复</span>';
-  if (scope === 'local') return '<span class="hotkey-status ok">可用</span>';
+  if (scope === 'local') {
+    var occupied = registeredGlobalHotkey(binding);
+    if (occupied && occupied.key !== actionKey) return '<span class="hotkey-status conflict">全局热键已占用 · ' + escHtml(occupied.label) + '</span>';
+    return '<span class="hotkey-status ok">可用</span>';
+  }
   var status = hotkeyGlobalStatus[actionKey];
   if (!status) return '<span class="hotkey-status">待检测</span>';
   if (status.ok) return '<span class="hotkey-status ok">可用</span>';
@@ -249,6 +267,7 @@ function renderHotkeySettings() {
   renderHotkeyScope('global');
 }
 function setHotkeyModalScope(scope) {
+  hotkeyCaptureState = null;
   var modal = ensureHotkeyModal();
   modal.setAttribute('data-scope', scope === 'global' ? 'global' : 'local');
   renderHotkeySettings();
@@ -280,17 +299,15 @@ function setHotkeyBinding(action, scope, value) {
   if (scope === 'global') registerGlobalHotkeys();
 }
 function resetHotkeyBinding(action, scope) {
+  hotkeyCaptureState = null;
   var meta = hotkeyActionMeta(action);
   if (!meta) return;
   setHotkeyBinding(action, scope, scope === 'global' ? meta.global : meta.local);
 }
+var hotkeyRegistrationRevision = 0;
 function registerGlobalHotkeys() {
+  var revision = ++hotkeyRegistrationRevision;
   var api = getDesktopWindowApi && getDesktopWindowApi();
-  if (!api || typeof api.configureGlobalHotkeys !== 'function') {
-    hotkeyGlobalStatus = {};
-    renderHotkeySettings();
-    return Promise.resolve();
-  }
   var duplicate = hotkeyDuplicateMap('global');
   var bindings = [];
   HOTKEY_ACTIONS.forEach(function (action) {
@@ -299,17 +316,28 @@ function registerGlobalHotkeys() {
     var accelerator = hotkeyToAccelerator(key);
     if (accelerator) bindings.push({ action: action.key, accelerator: accelerator });
   });
-  return api.configureGlobalHotkeys(bindings).then(function (res) {
+  hotkeyGlobalStatus = {};
+  renderHotkeySettings();
+  function finish(res, reason) {
+    if (revision !== hotkeyRegistrationRevision) return;
     var next = {};
+    bindings.forEach(function (binding) {
+      next[binding.action] = { ok: false, conflict: { sourceName: reason || '注册失败' } };
+    });
     (res && res.results || []).forEach(function (item) {
       next[item.action] = item;
     });
     hotkeyGlobalStatus = next;
+    if (res && typeof res.escapeShortcutRegistered === 'boolean' && typeof desktopWallpaperRuntimeState !== 'undefined') {
+      desktopWallpaperRuntimeState.escapeShortcutRegistered = res.escapeShortcutRegistered;
+    }
     renderHotkeySettings();
-  }).catch(function () {
-    hotkeyGlobalStatus = {};
-    renderHotkeySettings();
-  });
+  }
+  if (!api || typeof api.configureGlobalHotkeys !== 'function') {
+    finish(null, '需要桌面端');
+    return Promise.resolve();
+  }
+  return api.configureGlobalHotkeys(bindings).then(finish, function () { finish(null); });
 }
 var globalHotkeyListenerBound = false;
 function bindHotkeySettings() {
@@ -321,13 +349,34 @@ function bindHotkeySettings() {
       globalHotkeyListenerBound = true;
       api.onGlobalHotkey(function (payload) {
         if (!payload || !payload.action) return;
+        // Registered shortcuts can be intercepted by the OS before keydown.
+        if (hotkeyCaptureState) {
+          var binding = hotkeySettings.global[payload.action];
+          if (binding) finishHotkeyCapture(binding);
+          return;
+        }
         executeHotkeyAction(payload.action, 'global');
       });
     }
   }
   registerGlobalHotkeys();
 }
+function finishHotkeyCapture(combo) {
+  var target = hotkeyCaptureState;
+  hotkeyCaptureState = null;
+  setHotkeyBinding(target.action, target.scope, combo);
+}
 document.addEventListener('keydown', function (e) {
+  if (e.code === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+    && window.desktopWindow && window.desktopWindow.__tauriBridge && desktopWindowState.isDesktopEmbedded) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) {
+      fx.wallpaperMode = false;
+      applyWallpaperModeState(true);
+    }
+    return;
+  }
   var hotkeyModal = document.getElementById('hotkey-modal');
   if (!hotkeyCaptureState) {
     if (hotkeyModal && hotkeyModal.classList.contains('show') && e.code === 'Escape') {
@@ -345,14 +394,10 @@ document.addEventListener('keydown', function (e) {
     return;
   }
   if (e.code === 'Backspace' || e.code === 'Delete') {
-    var clearTarget = hotkeyCaptureState;
-    hotkeyCaptureState = null;
-    setHotkeyBinding(clearTarget.action, clearTarget.scope, '');
+    finishHotkeyCapture('');
     return;
   }
   var combo = normalizeHotkeyEvent(e);
   if (!combo) return;
-  var target = hotkeyCaptureState;
-  hotkeyCaptureState = null;
-  setHotkeyBinding(target.action, target.scope, combo);
+  finishHotkeyCapture(combo);
 }, true);

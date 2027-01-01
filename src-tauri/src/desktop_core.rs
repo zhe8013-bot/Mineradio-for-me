@@ -15,11 +15,15 @@ const CURRENT_FX_AUTOSAVE_MAX_BYTES: usize = 12 * 1024 * 1024;
 
 pub struct DesktopCore {
     #[cfg(feature = "tauri-desktop")]
+    pub escape_action: Mutex<Option<String>>,
+    #[cfg(feature = "tauri-desktop")]
     pub scene: Mutex<Option<crate::wallpapers::Scene>>,
     #[cfg(feature = "tauri-desktop")]
     pub scene_sequence: Arc<std::sync::atomic::AtomicU64>,
     pub wallpaper_index: Mutex<mineradio_win_native::wallpaper_library::ProjectIndex>,
     pub trim_background: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "tauri-desktop")]
+    pub(crate) cache: crate::cache::Cache,
     pub pending_cache: Mutex<Option<std::path::PathBuf>>,
     pub paths: AppPaths,
     pub playlists: Mutex<BuiltInPlaylistLibrary>,
@@ -40,7 +44,20 @@ impl DesktopCore {
         let mut easter_egg = LoginEasterEggGate::from_state_file(paths.login_easter_egg_file());
         let _ = easter_egg.initialize();
 
+        #[cfg(feature = "tauri-desktop")]
+        let (paths, cache) = {
+            let mut paths = paths;
+            let cache = crate::cache::Cache::open(
+                &mut paths,
+                std::env::var_os("MINERADIO_BEAT_CACHE_DIR").is_some_and(|v| !v.is_empty()),
+            );
+            (paths, cache)
+        };
         Self {
+            #[cfg(feature = "tauri-desktop")]
+            cache,
+            #[cfg(feature = "tauri-desktop")]
+            escape_action: Mutex::new(None),
             #[cfg(feature = "tauri-desktop")]
             scene: Mutex::new(None),
             #[cfg(feature = "tauri-desktop")]

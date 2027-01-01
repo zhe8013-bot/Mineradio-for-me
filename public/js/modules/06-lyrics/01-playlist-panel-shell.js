@@ -501,14 +501,14 @@ function playlistCatalogProviderLoggedIn(provider) {
   if (provider === 'spotify') return !!spotifyLoginStatus.loggedIn;
   return false;
 }
-function playlistCatalogPageUrl(provider, offset, limit) {
+function playlistCatalogPageUrl(provider, offset, limit, cursor) {
   offset = Math.max(0, Number(offset) || 0);
   limit = Math.max(1, Number(limit) || PLAYLIST_CATALOG_FIRST_PAGE_SIZE);
   if (provider === 'netease') return '/api/user/playlists?paged=1&limit=' + limit + '&offset=' + offset;
   if (provider === 'spotify') return '/api/spotify/user/playlists?limit=' + Math.min(500, limit) + '&offset=' + offset;
-  if (provider === 'qq') return '/api/qq/user/playlists';
+  if (provider === 'qq') return '/api/qq/user/playlists?limit=' + limit + '&offset=' + offset;
   if (provider === 'kugou') return '/api/kugou/user/playlists';
-  if (provider === 'qishui') return '/api/qishui/user/playlists';
+  if (provider === 'qishui') return '/api/qishui/user/playlists?limit=' + limit + '&offset=' + offset + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
   return '';
 }
 function mergePlaylistCatalogRows(existing, incoming, provider) {
@@ -542,7 +542,7 @@ async function loadPlaylistCatalogProviderPage(provider, reason) {
   var first = state.nextOffset === 0 && !state.loaded;
   var limit = first ? PLAYLIST_CATALOG_FIRST_PAGE_SIZE : PLAYLIST_CATALOG_BACKGROUND_PAGE_SIZE;
   var requestOffset = state.nextOffset;
-  var url = playlistCatalogPageUrl(provider, requestOffset, limit);
+  var url = playlistCatalogPageUrl(provider, requestOffset, limit, state.nextCursor);
   if (!url) return false;
   state.loading = true;
   try {
@@ -556,9 +556,9 @@ async function loadPlaylistCatalogProviderPage(provider, reason) {
     state.loaded = merged.length;
     state.total = Math.max(state.loaded, Number(r && r.total) || 0);
     state.nextOffset = r && r.nextOffset != null ? Math.max(0, Number(r.nextOffset) || 0) : (requestOffset + incoming.length);
-    var supportsPaging = provider === 'netease' || provider === 'spotify';
-    state.hasMore = supportsPaging ? !!(r && r.hasMore) : false;
-    if (state.total && state.nextOffset >= state.total) state.hasMore = false;
+    state.nextCursor = r && r.nextCursor;
+    state.hasMore = !!(r && r.hasMore) && state.nextOffset > requestOffset && merged.length > current.length;
+    if (Number(r && r.total) > 0 && state.nextOffset >= Number(r.total)) state.hasMore = false;
     if (!incoming.length) state.hasMore = false;
     state.error = (r && r.error) || '';
     rebuildUserPlaylistsFromCatalog({ animate: first && isPlaylistPanelVisibleForRender(), reset: first, preserveScroll: !first, reason: reason || 'playlist-catalog-page' });

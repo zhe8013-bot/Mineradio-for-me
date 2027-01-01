@@ -333,6 +333,7 @@ window.__mineradioPerfSnapshot = collectRuntimePerfSnapshot;
 
 function requestBackgroundAppMemoryTrim(reason, delayMs) {
   if (!window.desktopWindow || typeof window.desktopWindow.trimAppMemory !== 'function') return;
+  if (window.desktopWindow.__tauriBridge) return; // Native timer owns the delay and cooldown.
   if (!isDeepBackgroundMode() || isLiveBackgroundKeepMode()) return;
   if (fx && fx.memoryAutoTrimApp === false) return;
   if (fx && fx.memoryAutoTrimOnBackground === false) return;
@@ -425,6 +426,7 @@ function updateDesktopRuntimeState(state) {
   state = state || {};
   var wasFullscreen = desktopRuntimeState.fullscreen;
   var wasDeep = isDeepBackgroundMode();
+  var wasHidden = desktopRuntimeState.minimized || !desktopRuntimeState.visible;
   desktopRuntimeState.desktop = !!window.desktopWindow;
   desktopRuntimeState.minimized = !!state.isMinimized;
   desktopRuntimeState.visible = state.isVisible !== false;
@@ -435,10 +437,12 @@ function updateDesktopRuntimeState(state) {
   updateRenderPowerClasses();
   applyRendererPowerMode();
   if (typeof syncGestureControlHostVisibility === 'function') syncGestureControlHostVisibility('desktop-runtime-state');
-  if ((desktopRuntimeState.minimized || !desktopRuntimeState.visible) && typeof flushLyricLayoutSave === 'function') {
+  var hidden = desktopRuntimeState.minimized || !desktopRuntimeState.visible;
+  if (!wasHidden && hidden && typeof flushLyricLayoutSave === 'function') {
     flushLyricLayoutSave();
   }
   if (fx && (fx.desktopLyrics || fx.wallpaperMode)) setTimeout(syncDesktopOverlayState, 0);
+  if (wasHidden !== hidden && typeof wakeMainLoopFromBackground === 'function') wakeMainLoopFromBackground();
   if (wasDeep && !isDeepBackgroundMode()) recoverVisualsAfterBackground('desktop-runtime-state');
   if (desktopRuntimeState.fullscreen !== wasFullscreen) scheduleMainRendererViewportRefresh('desktop-runtime-state');
 }

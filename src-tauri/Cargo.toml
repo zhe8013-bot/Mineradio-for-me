@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = []
-tauri-desktop = ["dep:tauri", "dep:tauri-build", "dep:mineradio-server", "dep:tokio", "dep:tauri-plugin-global-shortcut", "dep:rfd","dep:mineradio-providers","dep:md-5","dep:rand","dep:url"]
+tauri-desktop = ["dep:tauri", "dep:tauri-build", "dep:mineradio-server", "dep:tokio", "dep:tauri-plugin-global-shortcut", "dep:rfd","dep:mineradio-providers","dep:md-5","dep:rand","dep:url","dep:webview2-com","dep:windows"]
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true }
@@ -32,4 +32,6 @@ url = { workspace = true, optional = true }
 mineradio-providers = { path = "../crates/providers", optional=true }
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = { version = "0.39", optional = true }
+windows = { version = "0.62", optional = true, features = ["Win32_System_Threading", "Win32_System_ProcessStatus"] }
 rfd = { version = "0.15", optional = true, default-features = false }

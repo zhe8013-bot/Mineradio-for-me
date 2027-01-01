@@ -62,7 +62,12 @@ function bindFxPanel() {
         var maxAudioValue = pair[1] === 'sonicAudioBandStart' ? 510 : (pair[1] === 'sonicAudioBandEnd' ? 512 : 100);
         var minAudioValue = pair[1] === 'sonicAudioBandEnd' ? 2 : 0;
         fx[pair[1]] = Math.round(clampRange(fx[pair[1]], minAudioValue, maxAudioValue));
+        if (pair[1] === 'sonicAudioBandEnd' && fx.sonicAudioBandStart >= fx.sonicAudioBandEnd) {
+          fx.sonicAudioBandStart = fx.sonicAudioBandEnd - 1;
+        }
         if (typeof sonicAudioNormalizeFx === 'function') sonicAudioNormalizeFx(fx);
+        if (pair[1] === 'sonicAudioBandStart') setRange('fx-sonicaudiobandend', fx.sonicAudioBandEnd);
+        if (pair[1] === 'sonicAudioBandEnd') setRange('fx-sonicaudiobandstart', fx.sonicAudioBandStart);
         el.value = fx[pair[1]];
       }
       if (pair[1] === 'coverResolution') {
@@ -411,13 +416,22 @@ function toggleFx(key) {
     toggleWallpaperModeFromUi();
     return;
   }
+  if (key === 'liveBackgroundKeep') {
+    setPerformanceBackgroundMode(isLiveBackgroundKeepMode() ? 'auto' : 'keep', true);
+    showToast(fx.liveBackgroundKeep ? '直播后台保持已开启' : '直播后台保持已关闭');
+    return;
+  }
+  if ((key === 'memoryAutoSystemTrim' || key === 'memorySystemAutoElevate') && !fx[key] && !memoryAutomaticAvailable()) {
+    showToast('当前环境不支持系统级自动释放');
+    return;
+  }
   fx[key] = !fx[key];
   var toggleId = 't-' + (key === 'floatLayer' ? 'float' : key === 'aiDepth' ? 'aidepth' : key);
   var toggle = document.getElementById(toggleId);
   if (toggle) toggle.classList.toggle('on', fx[key]);
   if (key === 'lyricGlow' || key === 'lyricGlowBeat') updateLyricGlowControls();
   syncFxUniforms();
-  if (key === 'lyricCameraLock' || key === 'lyricGlow' || key === 'lyricGlowBeat' || key === 'lyricGlowParticles' || key === 'lyricVerticalFloat' || key === 'lyricLiveViewportFit' || key === 'lyricContextHighQuality' || key === 'lyricBackdropAdapt' || key === 'coverBackdropAdapt' || key === 'backgroundStarRiver' || key === 'lyricPauseHold' || key === 'bloom' || key === 'edge' || key === 'cinema' || key === 'aiDepth' || key === 'desktopLyrics' || key === 'desktopLyricsClickThrough' || key === 'desktopLyricsCinema' || key === 'desktopLyricsHighlight' || key === 'wallpaperMode' || key === 'sonicGroundFloatingEnabled' || key === 'sonicAudioMonitorEnabled' || key === 'sonicAudioAutoTrack' || key === 'shelfShowPodcasts' || key === 'shelfMergeCollections' || key === 'liveBackgroundKeep' || key === 'memoryAutoTrimApp' || key === 'memoryAutoTrimOnBackground' || key === 'memoryAutoSystemTrim' || key === 'memorySystemAutoElevate') saveLyricLayout({ user: true, reason: key });
+  if (key === 'lyricCameraLock' || key === 'lyricGlow' || key === 'lyricGlowBeat' || key === 'lyricGlowParticles' || key === 'lyricVerticalFloat' || key === 'lyricLiveViewportFit' || key === 'lyricContextHighQuality' || key === 'lyricBackdropAdapt' || key === 'coverBackdropAdapt' || key === 'backgroundStarRiver' || key === 'lyricPauseHold' || key === 'bloom' || key === 'edge' || key === 'cinema' || key === 'aiDepth' || key === 'desktopLyrics' || key === 'desktopLyricsClickThrough' || key === 'desktopLyricsCinema' || key === 'desktopLyricsHighlight' || key === 'wallpaperMode' || key === 'sonicGroundFloatingEnabled' || key === 'sonicAudioMonitorEnabled' || key === 'sonicAudioAutoTrack' || key === 'shelfShowPodcasts' || key === 'shelfMergeCollections' || key === 'memoryAutoTrimApp' || key === 'memoryAutoTrimOnBackground' || key === 'memoryAutoSystemTrim' || key === 'memorySystemAutoElevate') saveLyricLayout({ user: true, reason: key });
   if ((key === 'sonicAudioMonitorEnabled' || key === 'sonicAudioAutoTrack') && typeof refreshSonicAudioMonitorUi === 'function') refreshSonicAudioMonitorUi();
   if (key === 'floatLayer') { if (fx.floatLayer) createFloatLayer(); else destroyFloatLayer(); saveLyricLayout({ user: true, reason: key }); }
   if (key === 'desktopLyrics') applyDesktopLyricsState(true);
@@ -434,18 +448,6 @@ function toggleFx(key) {
   if (key === 'shelfShowPodcasts' || key === 'shelfMergeCollections') {
     if (shelfManager && shelfManager.rebuild) shelfManager.rebuild(true);
     if (shelfManager && shelfManager.refreshTheme) shelfManager.refreshTheme();
-  }
-  if (key === 'liveBackgroundKeep') {
-    fx.performanceBackground = fx.liveBackgroundKeep ? 'keep' : 'auto';
-    updatePerformanceControls();
-    saveLyricLayout({ user: true, reason: 'liveBackgroundKeep' });
-    if (fx.liveBackgroundKeep && backgroundCacheTrimTimer) {
-      clearTimeout(backgroundCacheTrimTimer);
-      backgroundCacheTrimTimer = 0;
-    }
-    updateRenderPowerClasses();
-    applyRendererPowerMode();
-    if (fx.liveBackgroundKeep) recoverVisualsAfterBackground('live-background-keep');
   }
   if (key === 'memoryAutoTrimApp' || key === 'memoryAutoTrimOnBackground' || key === 'memoryAutoSystemTrim' || key === 'memorySystemAutoElevate') {
     if (typeof updateMemoryControls === 'function') updateMemoryControls();
@@ -467,11 +469,6 @@ function toggleFx(key) {
   if (key === 'wallpaperMode') showToast(fx.wallpaperMode ? '壁纸模式已开启' : '壁纸模式已关闭');
   if (key === 'shelfShowPodcasts') showToast(fx.shelfShowPodcasts !== false ? '3D歌单架已显示播客歌单' : '3D歌单架已隐藏播客歌单');
   if (key === 'shelfMergeCollections') showToast(fx.shelfMergeCollections === true ? '我的歌单与收藏歌单已合并滚动' : '收藏歌单恢复滚到底切页');
-  if (key === 'liveBackgroundKeep') showToast(fx.liveBackgroundKeep ? '直播后台保持已开启' : '直播后台保持已关闭');
-  if (key === 'memoryAutoTrimApp') showToast(fx.memoryAutoTrimApp ? '播放器进程压缩已开启' : '播放器进程压缩已关闭');
-  if (key === 'memoryAutoTrimOnBackground') showToast(fx.memoryAutoTrimOnBackground ? '最小化后台会自动压缩' : '后台自动压缩已关闭');
-  if (key === 'memoryAutoSystemTrim') showToast(fx.memoryAutoSystemTrim ? '系统级 Mem Reduct 已开启' : '系统级 Mem Reduct 已关闭');
-  if (key === 'memorySystemAutoElevate') showToast(fx.memorySystemAutoElevate ? '系统释放允许请求管理员权限' : '系统释放不再自动提权');
   if (key === 'lyricCameraLock') showToast(fx.lyricCameraLock ? '歌词已绑定镜头' : '歌词已恢复自由漂浮');
   if (key === 'bloom') showToast(fx.bloom ? '溢光已开启' : '溢光已关闭');
   if (key === 'edge') showToast(fx.edge ? '已开启轮廓高亮' : '已关闭轮廓高亮');
@@ -534,9 +531,14 @@ function resetFx() {
   applyWallpaperModeState(true);
   updateRenderPowerClasses();
   applyRendererPowerMode();
+  if (typeof wakeMainLoopFromBackground === 'function') wakeMainLoopFromBackground();
+  if (typeof configureMemoryReductFromFx === 'function') configureMemoryReductFromFx('reset', false);
   setStageLyricPalette(stageLyrics.coverPalette || stageLyrics.palette);
   setPreset(fx.preset, { silent: true, preserveCamera: true, skipTransition: true });
   if (fx.floatLayer) createFloatLayer(); else destroyFloatLayer();
+  if (fx.backCover) createBackCoverLayer(); else destroyBackCoverLayer();
+  setParticleLyricsSilently(fx.particleLyrics);
+  if (fx.shelf === 'side' && shelfPinnedOpen !== !!fx.shelfPinnedOpen) setShelfPinnedOpen(!!fx.shelfPinnedOpen, true, false);
   if (shelfManager && shelfManager.rebuild) shelfManager.rebuild(true);
   if (shelfManager && shelfManager.refreshTheme) shelfManager.refreshTheme();
   saveLyricLayout({ user: true, reason: 'resetFx' });

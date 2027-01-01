@@ -63,7 +63,8 @@ function normalizeCloseBehavior(value) {
   return value === 'tray' ? 'tray' : 'exit';
 }
 function readCloseBehaviorPreference() {
-  try { return normalizeCloseBehavior(localStorage.getItem(CLOSE_BEHAVIOR_STORE_KEY) || 'exit'); } catch (e) { return 'exit'; }
+  var nativeDefault = normalizeCloseBehavior(window.__MINERADIO_INITIAL_CLOSE_BEHAVIOR__);
+  try { return normalizeCloseBehavior(localStorage.getItem(CLOSE_BEHAVIOR_STORE_KEY) || nativeDefault); } catch (e) { return nativeDefault; }
 }
 function saveCloseBehaviorPreference(value) {
   try { localStorage.setItem(CLOSE_BEHAVIOR_STORE_KEY, normalizeCloseBehavior(value)); } catch (e) { }
@@ -73,14 +74,30 @@ function syncCloseBehaviorUi() {
     btn.classList.toggle('active', btn.getAttribute('data-close-behavior') === closeBehaviorPreference);
   });
 }
-function setCloseBehaviorPreference(value, opts) {
+var closeBehaviorRevision = 0;
+async function setCloseBehaviorPreference(value, opts) {
   opts = opts || {};
-  closeBehaviorPreference = normalizeCloseBehavior(value);
+  var revision = ++closeBehaviorRevision;
+  var next = normalizeCloseBehavior(value);
+  var api = window.desktopWindow;
+  if (api && typeof api.setCloseBehavior === 'function') {
+    try {
+      var result = await api.setCloseBehavior(next);
+      if (result && result.ok === false) throw new Error(result.error || '保存失败');
+    } catch (e) {
+      if (revision === closeBehaviorRevision) {
+        if (api.__tauriBridge) closeBehaviorPreference = normalizeCloseBehavior(window.__MINERADIO_INITIAL_CLOSE_BEHAVIOR__);
+        syncCloseBehaviorUi();
+        showToast('关闭方式未保存，请检查数据目录权限');
+      }
+      return;
+    }
+  }
+  if (revision !== closeBehaviorRevision) return;
+  closeBehaviorPreference = next;
+  if (api && api.__tauriBridge) window.__MINERADIO_INITIAL_CLOSE_BEHAVIOR__ = next;
   saveCloseBehaviorPreference(closeBehaviorPreference);
   syncCloseBehaviorUi();
-  if (window.desktopWindow && typeof window.desktopWindow.setCloseBehavior === 'function') {
-    window.desktopWindow.setCloseBehavior(closeBehaviorPreference).catch(function (e) { console.warn('[CloseBehavior]', e); });
-  }
   if (opts.toast) showToast(closeBehaviorPreference === 'tray' ? '关闭按钮将放到后台托盘' : '关闭按钮将直接退出');
 }
 function bindCloseBehaviorControls() {

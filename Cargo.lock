@@ -2308,6 +2308,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "webview2-com",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -2364,6 +2366,7 @@ name = "mineradio-win-native"
 version = "3.0.0-alpha.10"
 dependencies = [
  "hex",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",

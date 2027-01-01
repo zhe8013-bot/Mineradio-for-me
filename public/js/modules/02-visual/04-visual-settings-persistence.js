@@ -134,7 +134,7 @@ function chooseCurrentFxAutosaveRaw(localRaw, diskRaw) {
       return diskRaw;
     }
     if (localHasUserVisual && !diskHasUserVisual) return localRaw;
-    if (currentFxAutosaveTimestamp(diskRaw) >= currentFxAutosaveTimestamp(localRaw)) {
+    if (currentFxAutosaveTimestamp(diskRaw) > currentFxAutosaveTimestamp(localRaw)) {
       repairCurrentFxAutosaveLocalMirror(diskRaw);
       return diskRaw;
     }
@@ -153,7 +153,7 @@ function readCurrentFxAutosaveStorageRaw() {
     if (!rawText) rawText = localStorage.getItem(LYRIC_LAYOUT_STORE_KEY);
     localRaw = parseCurrentFxAutosaveText(rawText);
   } catch (e) { }
-  var diskRaw = readDesktopCurrentFxAutosaveRaw();
+  var diskRaw = currentFxAutosaveDiskPayload || readDesktopCurrentFxAutosaveRaw();
   return chooseCurrentFxAutosaveRaw(localRaw, diskRaw);
 }
 function readCurrentFxAutosaveRaw() {
@@ -192,6 +192,10 @@ function readSavedLyricLayoutCriticalFallback(raw, err) {
     lyricTranslationMode: normalizeSavedLyricTranslationMode(raw.lyricTranslationMode || fxDefaults.lyricTranslationMode),
     lyricMotionStyle: normalizeSavedLyricMotionStyle(raw.lyricMotionStyle || fxDefaults.lyricMotionStyle),
     lyricVerticalFloat: raw.lyricVerticalFloat !== false,
+    lyricLiveViewportFit: raw.lyricLiveViewportFit !== false,
+    lyricContextHighQuality: raw.lyricContextHighQuality !== false,
+    lyricBackdropAdapt: raw.lyricBackdropAdapt !== false,
+    coverBackdropAdapt: raw.coverBackdropAdapt !== false,
     lyricCustomLineCount: layoutInteger(raw.lyricCustomLineCount, fxDefaults.lyricCustomLineCount, 1, 10),
     controlGlassChromaticOffset: layoutNumber(raw.controlGlassChromaticOffset, fxDefaults.controlGlassChromaticOffset, 30, 140)
   };
@@ -262,6 +266,10 @@ function readSavedLyricLayout() {
       lyricTranslationMode: normalizeSavedLyricTranslationMode(raw.lyricTranslationMode || fxDefaults.lyricTranslationMode),
       lyricMotionStyle: normalizeSavedLyricMotionStyle(raw.lyricMotionStyle || fxDefaults.lyricMotionStyle),
       lyricVerticalFloat: raw.lyricVerticalFloat !== false,
+      lyricLiveViewportFit: raw.lyricLiveViewportFit !== false,
+      lyricContextHighQuality: raw.lyricContextHighQuality !== false,
+      lyricBackdropAdapt: raw.lyricBackdropAdapt !== false,
+      coverBackdropAdapt: raw.coverBackdropAdapt !== false,
       lyricCustomLineCount: layoutInteger(raw.lyricCustomLineCount, fxDefaults.lyricCustomLineCount, 1, 10),
       lyricGlitchCameraBind: !!raw.lyricGlitchCameraBind,
       lyricGlitchIntensity: layoutNumber(raw.lyricGlitchIntensity, fxDefaults.lyricGlitchIntensity, 0, 1.5),
@@ -284,7 +292,6 @@ function readSavedLyricLayout() {
       lyricGlow: raw.lyricGlow !== false,
       lyricGlowBeat: raw.lyricGlowBeat !== false,
       lyricGlowParticles: !!raw.lyricGlowParticles,
-      lyricVerticalFloat: raw.lyricVerticalFloat !== false,
       backgroundStarRiver: raw.backgroundStarRiver !== false,
       lyricPauseHold: raw.lyricPauseHold !== false,
       floatLayer: raw.floatLayer === true,
@@ -553,6 +560,9 @@ function currentFxAutosaveTouchedKeys(reason, payload) {
     shelfMode: ['shelf', 'shelfPinnedOpen', 'shelfPresence'],
     shelfPinnedOpen: ['shelfPinnedOpen', 'shelfPresence'],
     shelfCameraMode: ['shelfCameraMode', 'shelfAngleY', 'shelfAngleYManual'],
+    shelfAngleY: ['shelfAngleY', 'shelfAngleYManual'],
+    sonicAudioBandStart: ['sonicAudioBandStart', 'sonicAudioBandEnd'],
+    sonicAudioBandEnd: ['sonicAudioBandStart', 'sonicAudioBandEnd'],
     shelfPresence: ['shelfPresence', 'shelfPinnedOpen'],
     shelfAccentColor: ['shelfAccentColor'],
     desktopLyrics: ['desktopLyrics'],
@@ -568,7 +578,7 @@ function currentFxAutosaveTouchedKeys(reason, payload) {
   if (Object.prototype.hasOwnProperty.call(map, reason)) return map[reason];
   if (reason.indexOf('reset:') === 0) {
     var resetKey = reason.slice(6);
-    if (resetKey === 'shelfAngleY') return ['shelfAngleY', 'shelfAngleYManual'];
+    if (resetKey === 'shelfAngleY' || resetKey === 'sonicAudioBandStart' || resetKey === 'sonicAudioBandEnd') return map[resetKey];
     return Object.prototype.hasOwnProperty.call(payload, resetKey) ? [resetKey] : null;
   }
   if (Object.prototype.hasOwnProperty.call(payload, reason)) {
@@ -585,7 +595,12 @@ function scopeCurrentFxAutosavePayload(payload, opts) {
   if (!payload || opts.user !== true || opts.force === true) return payload;
   var keys = currentFxAutosaveTouchedKeys(currentFxAutosaveSaveReason(opts, ''), payload);
   if (!keys || !keys.length) return payload;
-  var base = plainCurrentFxAutosavePayload(readCurrentFxAutosaveStorageRaw()) || {};
+  for (var i = 0; opts.reasons && i < opts.reasons.length; i++) {
+    var more = currentFxAutosaveTouchedKeys(opts.reasons[i], payload);
+    if (!more) return payload;
+    keys = keys.concat(more);
+  }
+  var base = plainCurrentFxAutosavePayload(readCurrentFxAutosaveRaw()) || {};
   var scoped = Object.assign({}, base, {
     currentAutosaveSchema: CURRENT_FX_AUTOSAVE_SCHEMA,
     autosavedAt: payload.autosavedAt || Date.now(),
@@ -684,6 +699,10 @@ function currentFxAutosaveCriticalPatch() {
     lyricGlowBeat: !!fx.lyricGlowBeat,
     lyricGlowParticles: !!fx.lyricGlowParticles,
     lyricVerticalFloat: fx.lyricVerticalFloat !== false,
+    lyricLiveViewportFit: fx.lyricLiveViewportFit !== false,
+    lyricContextHighQuality: fx.lyricContextHighQuality !== false,
+    lyricBackdropAdapt: fx.lyricBackdropAdapt !== false,
+    coverBackdropAdapt: fx.coverBackdropAdapt !== false,
     lyricPauseHold: fx.lyricPauseHold !== false,
     controlGlassChromaticOffset: layoutNumber(fx.controlGlassChromaticOffset, fxDefaults.controlGlassChromaticOffset, 30, 140),
     shelf: /^(off|side|stage)$/.test(String(fx.shelf || '')) ? fx.shelf : fxDefaults.shelf,
@@ -703,8 +722,18 @@ function currentFxAutosaveCriticalPatch() {
     shelfAccentColor: normalizeHexColor(fx.shelfAccentColor || fxDefaults.shelfAccentColor, fxDefaults.shelfAccentColor)
   };
 }
+// An immediate change (or a different slider) must include any edits
+// still waiting for their debounce timer.
+function mergeLayoutSaveOptions(opts) {
+  if (!lyricLayoutSaveOpts) return opts || {};
+  var merged = Object.assign({}, lyricLayoutSaveOpts, opts || {});
+  if (lyricLayoutSaveOpts.user) merged.user = true;
+  var reasons = (lyricLayoutSaveOpts.reasons || [lyricLayoutSaveOpts.reason]).concat(merged.reason);
+  merged.reasons = Array.from(new Set(reasons));
+  return merged;
+}
 function saveLyricLayout(opts) {
-  opts = opts || {};
+  opts = mergeLayoutSaveOptions(opts);
   if (opts.user === true) markCurrentFxAutosaveUserDirty(opts.reason || 'layout');
   try {
     if (lyricLayoutSaveTimer) {
@@ -774,6 +803,10 @@ function saveLyricLayout(opts) {
       lyricGlowBeat: !!fx.lyricGlowBeat,
       lyricGlowParticles: !!fx.lyricGlowParticles,
       lyricVerticalFloat: fx.lyricVerticalFloat !== false,
+      lyricLiveViewportFit: fx.lyricLiveViewportFit !== false,
+      lyricContextHighQuality: fx.lyricContextHighQuality !== false,
+      lyricBackdropAdapt: fx.lyricBackdropAdapt !== false,
+      coverBackdropAdapt: fx.coverBackdropAdapt !== false,
       backgroundStarRiver: fx.backgroundStarRiver !== false,
       lyricPauseHold: fx.lyricPauseHold !== false,
       floatLayer: !!fx.floatLayer,
@@ -945,12 +978,21 @@ function flushLyricLayoutSave(reason) {
       syncDisk: true,
       reason: pendingOpts.reason || String(reason || 'flush')
     }));
+    // The startup guard may have suppressed a non-user flush while a
+    // previously accepted user edit is still waiting for its disk write.
+    if (currentFxAutosaveDiskPayload) {
+      clearTimeout(currentFxAutosaveDiskTimer);
+      currentFxAutosaveDiskTimer = null;
+      var payload = currentFxAutosaveDiskPayload;
+      currentFxAutosaveDiskPayload = null;
+      persistCurrentFxAutosaveDisk(payload, true);
+    }
   } catch (e) { }
 }
 function scheduleLyricLayoutSave(delay, opts) {
   delay = Math.max(80, Math.round(Number(delay) || 280));
   opts = opts || {};
-  lyricLayoutSaveOpts = Object.assign({}, lyricLayoutSaveOpts || {}, opts);
+  lyricLayoutSaveOpts = mergeLayoutSaveOptions(opts);
   if (lyricLayoutSaveTimer) clearTimeout(lyricLayoutSaveTimer);
   lyricLayoutSaveTimer = setTimeout(function () {
     lyricLayoutSaveTimer = null;

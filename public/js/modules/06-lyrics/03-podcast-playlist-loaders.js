@@ -143,7 +143,9 @@ async function hydratePlaylistQueueNextPage(reason) {
   var limit = playlistQueuePageSize(state.provider, false);
   state.loading = true;
   state.pausedForBuffer = false;
-    state.promise = fetchPlaylistTracksPage(source.provider, source.id, { offset: offset, limit: limit }, { timeoutMs: 16000 }).then(function (r) {
+  var params = { offset: offset, limit: limit };
+  if (source.provider === 'qishui' && state.nextCursor) params.cursor = state.nextCursor;
+  state.promise = fetchPlaylistTracksPage(source.provider, source.id, params, { timeoutMs: 16000 }).then(function (r) {
     if (!playlistQueueHydrationValid(state, token)) return false;
     var rawTracks = r && r.tracks || [];
     if (r && r.error && !rawTracks.length) throw new Error(r.message || r.error);
@@ -154,6 +156,7 @@ async function hydratePlaylistQueueNextPage(reason) {
     state.loaded = playQueue.length;
     state.total = Math.max(state.total || 0, Number(r && (r.total || (r.playlist && r.playlist.trackCount))) || 0, state.loaded);
     state.nextOffset = Math.max(Number(r && r.nextOffset) || 0, offset + rawTracks.length);
+    state.nextCursor = r && r.nextCursor;
     state.hasMore = !!(r && r.hasMore);
     if (!rawTracks.length || state.nextOffset <= offset) state.hasMore = false;
     state.active = state.hasMore || (!!state.total && state.nextOffset < state.total);
@@ -231,6 +234,7 @@ async function loadPlaylistIntoQueueById(id, autoplay, title, opts) {
         tracks: seedTracks,
         total: opts.total,
         nextOffset: opts.nextOffset,
+        nextCursor: opts.nextCursor,
         hasMore: opts.hasMore
       };
     }
@@ -266,6 +270,7 @@ async function loadPlaylistIntoQueueById(id, autoplay, title, opts) {
       title: title || (r && r.playlist && r.playlist.name) || '',
       total: total,
       nextOffset: nextOffset,
+      nextCursor: r && r.nextCursor,
       hasMore: hasMore,
       loaded: playQueue.length,
       error: '',

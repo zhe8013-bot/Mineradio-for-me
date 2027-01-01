@@ -13687,10 +13687,6 @@ body.desktop-shell.diy-mode #bottom-bar.stage-mode {
   color: rgba(255, 255, 255, .72)
 }
 
-#t-float {
-  display: none !important
-}
-
 .fx-toggle span:first-child {
   min-width: 0;
   overflow: hidden;

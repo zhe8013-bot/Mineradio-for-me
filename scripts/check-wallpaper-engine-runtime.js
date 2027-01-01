@@ -235,6 +235,7 @@ function makeWindowController(records = []) {
 
 async function main() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mineradio-we-runtime-'));
+  process.env.MINERADIO_NATIVE_TEMP_DIR = path.join(temp, 'native-helper-temp');
   const steamLibrary = path.join(temp, 'SteamLibrary');
   const engineRoot = path.join(steamLibrary, 'steamapps', 'common', 'wallpaper_engine');
   const executable = path.join(engineRoot, 'wallpaper64.exe');
@@ -389,7 +390,8 @@ async function main() {
     useDesktopShellBroker: false,
     controlExecFile: makeTransientControlRecorder(spacedControlCalls),
   });
-  await spacedControlRuntime._runTransientControl('C:\\Program Files\\Wallpaper Engine\\wallpaper64.exe', [
+  const spacedControlDir = path.join(temp, 'Program Files', 'Wallpaper Engine');
+  await spacedControlRuntime._runTransientControl(path.join(spacedControlDir, 'wallpaper64.exe'), [
     '-control',
     'applyProperties',
     '-properties',
@@ -399,7 +401,7 @@ async function main() {
   ]);
   assert.strictEqual(spacedControlCalls.length, 1);
   assert.strictEqual(spacedControlCalls[0].file, 'wallpaper64.exe');
-  assert.strictEqual(spacedControlCalls[0].options.cwd, 'C:\\Program Files\\Wallpaper Engine');
+  assert.strictEqual(spacedControlCalls[0].options.cwd, spacedControlDir);
   assert(spacedControlCalls[0].args.includes('RAW~({"volume":0})~END'));
   assert(spacedControlCalls[0].args.includes('"Mineradio Wallpaper spaced-path-test"'));
   assert.strictEqual(spacedControlCalls[0].options.shell, false);

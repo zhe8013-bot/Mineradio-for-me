@@ -26,5 +26,33 @@ div{position:fixed;inset:40%;background:#e2359d}
     await api.exitFullscreenWindowed();
     await report('windowed'+i);
   }
-})();
+  function check(value, description) {
+    if (!value) throw new Error(description);
+  }
+  const cache = await api.getCacheSettings();
+  check(cache.ok && !cache.settings.restartRequired, 'cache startup');
+  await api.writeLyricCache('fixture', {lines:['fixture']});
+  check((await api.readLyricCache('fixture')).payload.lines[0]==='fixture','lyrics cache');
+  const config = await api.configureMemoryReduct({appTrimEnabled:false,backgroundTrimEnabled:false,enabled:false});
+  check(config.ok && !config.systemPurgeAvailable,'purge guard');
+  check((await api.trimAppMemory({reason:'automatic'})).reason==='foreground-visible','foreground guard');
+  const states = [];
+  api.onStateChange(state=>states.push(state));
+  await api.minimize();
+  await delay(900);
+  check((await api.getState()).isMinimized,'minimize');
+  await api.restore();
+  await delay(600);
+  await api.setCloseBehavior('tray');
+  check((await api.getCloseBehavior()).behavior==='tray','tray preference');
+  await api.close('tray');
+  await delay(1000);
+  check(!(await api.getState()).isVisible && states.some(s=>s.isVisible===false),'tray notification');
+  await api.restore();
+  await delay(500);
+  const restored = await api.getState();
+  check(restored.isVisible && !restored.isMinimized,'restore');
+  await report('power');
+})().catch(error=>window.__TAURI_INTERNALS__.invoke('fx_autosave_save',
+    {payload:{phase:'failed',error:String(error)}}));
 </script>
