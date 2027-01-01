@@ -13,9 +13,9 @@ function Get-VerifiedAsset($url, $path, $hash) {
     if ((Get-FileHash $path).Hash -ne $hash) { throw "Unexpected asset: $path" }
 }
 New-Item -ItemType Directory release | Out-Null
-$previewName = 'Mineradio-3.0.0-alpha.10-Setup.exe'
-if ((Get-FileHash "tested/$previewName").Hash -ne '0ac4b9533d6ed2eb57c4e33c7dfed594d0fc0685592f4a6c65d3d5ee6e9b821c') { throw 'Unexpected preview installer' }
-if ((Get-FileHash 'tested/latest-rust.yml').Hash -ne 'db69d0e813a3a691ab63c679018357e5f31ea59fda646d7f7b8511eab7c89438') { throw 'Unexpected preview manifest' }
+$previewName = 'Mineradio-3.0.0-alpha.11-Setup.exe'
+if ((Get-FileHash "tested/$previewName").Hash -ne 'bc4a97a85a1ad0f1da6fbc11e301b877144b96d52b9e8d2903ac2bb1c212a57f') { throw 'Unexpected preview installer' }
+if ((Get-FileHash 'tested/latest-rust.yml').Hash -ne 'c59ac294534a0a75d371cc730e0179af85f561bd5f1dda0c349106ba18ceccd8') { throw 'Unexpected preview manifest' }
 Copy-Item "tested/$previewName" $previewName
 Copy-Item 'tested/latest-rust.yml' 'release/latest-rust.yml'
 Get-VerifiedAsset "$base/v2.2.4/Mineradio-2.2.4-Setup.exe" 'old.exe' '55223b4c4dfebdf1c5640e3f280bdf854060dac0c1848e15c819c8934d905e4e'
@@ -26,12 +26,12 @@ if (!(Test-Path $compiler)) {
 }
 & $compiler /NOCD /INPUTCHARSET UTF8 /V3 scripts/upgrade-assistant.nsi
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-$name = 'Mineradio-2.2.7-Setup.exe'
+$name = 'Mineradio-2.2.8-Setup.exe'
 $setup = (Resolve-Path "release/$name").Path
-$url = "$base/v2.2.7/$name"
+$url = "$base/v2.2.8/$name"
 $sha = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($setup)))
 @"
-version: 2.2.7
+version: 2.2.8
 files:
   - url: $url
     sha512: $sha
@@ -92,7 +92,7 @@ public static class BridgeUI {
         return found;
     }
     public static bool Answer(uint pid,int answer) {
-        var h=Find(pid,"Mineradio 2.2.7");
+        var h=Find(pid,"Mineradio 2.2.8");
         if(h==IntPtr.Zero) h=Find(pid,"Mineradio · 导入旧版数据");
         if(h==IntPtr.Zero || GetDlgItem(h,6)==IntPtr.Zero || GetDlgItem(h,7)==IntPtr.Zero) return false;
         return PostMessageW(GetDlgItem(h,answer),0xf5,IntPtr.Zero,IntPtr.Zero);
@@ -128,7 +128,7 @@ for ($i=0; $i -lt 60; $i++) {
 }
 if ($i -ge 60) { throw 'Preview launch failed' }
 $ver = Invoke-RestMethod 'http://127.0.0.1:38761/api/app/version' -TimeoutSec 5
-if ($ver.version -ne '3.0.0-alpha.10') { throw 'Wrong version launched' }
+if ($ver.version -ne '3.0.0-alpha.11') { throw 'Wrong version launched' }
 # Keep the OS process handle open before posting WM_CLOSE. Unlike
 # Start-Process -PassThru, Get-Process only has an ID until first use.
 $null = $app.Handle
@@ -143,4 +143,4 @@ if (!$app.WaitForExit(15000)) { throw 'Preview exit timed out' }
 Write-Host "Preview version $($ver.version) exited with code $($app.ExitCode)"
 if ($app.ExitCode -ne 0) { throw 'Unexpected exit code' }
 Assert-LegacyIntact
-Write-Host 'Accepted: Alpha.10 started and exited, old EXE, package metadata, shortcut and profile unchanged'
+Write-Host 'Accepted: Alpha.11 started and exited, old EXE, package metadata, shortcut and profile unchanged'
