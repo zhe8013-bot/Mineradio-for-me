@@ -1,8 +1,8 @@
-version: 2.2.7
+version: 2.2.8
 files:
-  - url: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.7/Mineradio-2.2.7-Setup.exe
-    sha512: pUO6aYmQJk90ByfZ4bmjHJFPTBQ++Db4Yd6KOILODZ509yX8guwXO5VyHjbCww4BaOaN3f4xGQiwDUlXj91eGg==
-    size: 6679809
-path: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.7/Mineradio-2.2.7-Setup.exe
-sha512: pUO6aYmQJk90ByfZ4bmjHJFPTBQ++Db4Yd6KOILODZ509yX8guwXO5VyHjbCww4BaOaN3f4xGQiwDUlXj91eGg==
-releaseDate: '2026-12-28T13:50:17.5062044Z'
+  - url: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.8/Mineradio-2.2.8-Setup.exe
+    sha512: oXwOtVE1u3Tvnv5aJSzITcYditsSw6tht+9EWltn+Hb1uo4d6fVjplZ71VY3tHnzEZTNX2MZN2yds7vQ+42QTw==
+    size: 6742574
+path: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.8/Mineradio-2.2.8-Setup.exe
+sha512: oXwOtVE1u3Tvnv5aJSzITcYditsSw6tht+9EWltn+Hb1uo4d6fVjplZ71VY3tHnzEZTNX2MZN2yds7vQ+42QTw==
+releaseDate: '2027-01-01T11:42:46.7401836Z'

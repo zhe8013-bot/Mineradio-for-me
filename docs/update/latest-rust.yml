@@ -1,7 +1,7 @@
-version: 3.0.0-alpha.10
+version: 3.0.0-alpha.11
 files:
-  - url: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Setup.exe
-    sha512: AO7c5E46o4U64fYGLbuGwWlilB/Mq+77auYXt2KkXVAZdkYoV52ySn1bjE8tePTM/cuMXoCtNAfde2qvR69bGA==
-    size: 6598261
-path: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.10/Mineradio-3.0.0-alpha.10-Setup.exe
-sha512: AO7c5E46o4U64fYGLbuGwWlilB/Mq+77auYXt2KkXVAZdkYoV52ySn1bjE8tePTM/cuMXoCtNAfde2qvR69bGA==
+  - url: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.11/Mineradio-3.0.0-alpha.11-Setup.exe
+    sha512: 2DGLnH2nN8wsFmQouh67j0HvZhx0gKLyQDhlE9nioIfu18hyoM/fsKG5BNl5VU01lKlYyHPJNiYmfNlaW+pCug==
+    size: 6661026
+path: https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.11/Mineradio-3.0.0-alpha.11-Setup.exe
+sha512: 2DGLnH2nN8wsFmQouh67j0HvZhx0gKLyQDhlE9nioIfu18hyoM/fsKG5BNl5VU01lKlYyHPJNiYmfNlaW+pCug==

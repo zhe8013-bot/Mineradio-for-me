@@ -1,5 +1,16 @@
 # Changelog
 
+## [Rust Alpha.11 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.11) 与 [升级助手 2.2.8](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.8)
+
+- 修复部分音效、背景和快捷键设置未生效的问题。更改全局快捷键后，原组合键会解除绑定。
+- 更正最小化、关闭到托盘和恢复时的后台行为。启用后台内存压缩后，播放器会处理自身及关联 WebView2 进程的工作集。
+- 更换缓存目录后，新歌词和壁纸场景立即使用新位置。网络和节拍缓存需重启后切换，旧缓存不会自动删除。
+- 修复空搜索仍发起网络请求、未登录歌单报错和部分歌曲标识混用的问题。天气服务不可用时保留临时电台，获取在线歌曲仍需联网。
+
+Electron 2.2.3 和 2.2.4 用户可通过升级助手 2.2.8 并行安装 Alpha.11，保留旧程序、快捷方式和数据。已安装 Rust 的用户请从 Mineradio Rust Preview 检查更新。GitHub Latest 的 `latest.yml` 指向助手，`latest-rust.yml` 指向 Alpha.11。
+
+[Windows 构建与迁移检查](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/53132916856) · [旧版升级检查](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/53133488600)。预览版需要 WebView2，安装包未签名。
+
 ## [Rust Alpha.10 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.10) 与 [升级助手 2.2.7](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.7)
 
 - 修复透明背景下启动时出现 Windows 标题栏、两套窗口按钮和亮边的问题。主窗口在首次显示前就启用无边框处理，保留拖动缩放和窗口圆角。
