@@ -40,7 +40,7 @@ async function check(version, port) {
     });
     assert.equal(state.updateAvailable, true);
     assert.equal(state.latestVersion, '2.2.8');
-    if (!fallback) assert.match(state.release.summary, /Alpha\.10 预发布版/);
+    if (!fallback) assert.match(state.release.summary, /Alpha\.11 预发布版/);
     assert.equal(state.release.htmlUrl, release.html_url);
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'mineradio-update-check-'));
