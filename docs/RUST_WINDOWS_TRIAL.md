@@ -1,10 +1,14 @@
-# Mineradio 3.0.0-alpha.10 Windows x64 预发布版
+# Mineradio 3.0.0-alpha.11 Windows x64 预发布版
 
 ## 首次运行
 
 在 Windows 10/11 x64 上先从托盘退出旧版。运行 Setup.exe 安装到当前用户目录，之后使用 Mineradio Rust Preview 快捷方式启动。也可完整解压便携 ZIP 到新目录，双击 Mineradio.exe。保留所有随包文件。程序和安装包均未签名。若缺少 WebView2 Runtime，请从微软安装 Evergreen x64 运行时。无需安装 Node.js、npm 或 Electron。
 
 默认用户数据在 %APPDATA%\Mineradio-Rust-Trial，与旧测试版共用。需要保留数据时先退出并备份此目录。环境变量 MINERADIO_USER_DATA_DIR 可改变路径。登录会话保存在本机用户数据目录，按敏感文件保护，切勿分享。卸载前建议先退出各平台账号，再从托盘退出播放器。删除解压目录不会删除用户数据。
+
+## Alpha.11 桌面设置与播放修复
+
+修复音效、背景、快捷键和后台运行设置未按预期生效的问题。最小化后按设置处理播放器与 WebView2 的内存。更换缓存目录后，歌词和壁纸场景立即使用新目录，网络和节拍缓存需重启。断网时天气电台会显示临时电台，歌曲列表仍取决于网络。
 
 ## Alpha.10 启动窗口修复
 
