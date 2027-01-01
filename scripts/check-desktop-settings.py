@@ -350,7 +350,7 @@ def checklist(data, path):
         (k, exceptions.get(k, "同名")) for k in api))
     table("原生命令", ["注册名称", "前端引用", "权限配置"], native)
     table("服务路径", ["Electron 路径", "Rust 对应"], (
-        (r, "已停用，核对 404" if r.startswith("/api/spotify") else "离线请求对照" if r in cases else "路由注册及允许的方法")
+        (r, "已停用，核对 404" if r.startswith("/api/spotify") else "离线请求对照" if r in cases else "双端实际请求（空参、未登录或断网）")
         for r in sorted(routes)))
     if path:
         path.write_text("\n".join(rows) + "\n", encoding="utf-8")

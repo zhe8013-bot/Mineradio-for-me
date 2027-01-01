@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionRequest {
+    #[serde(default)]
     pub from_key: String,
+    #[serde(default)]
     pub to_key: String,
     #[serde(default)]
     pub from_title: String,

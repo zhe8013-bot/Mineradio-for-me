@@ -71,7 +71,7 @@ $wall.Show()
 $wall.Refresh()
 try {
     $app=Start-Process '.\Mineradio-Rust-Trial\Mineradio.exe' -PassThru
-    foreach ($phase in 'startup','maximized','restored','fullscreen1','windowed1','fullscreen2','windowed2','power') {
+    foreach ($phase in 'startup','maximized','restored','fullscreen1','windowed1','fullscreen2','windowed2','hotkey','unbound','power') {
         $end=[DateTime]::UtcNow.AddSeconds(30)
         do {
             [System.Windows.Forms.Application]::DoEvents()
@@ -87,6 +87,9 @@ try {
         if ($app.MainWindowTitle -ne 'Mineradio') {throw 'Missing test player'}
         $h=$app.MainWindowHandle
         [FrameProbe]::Check($h,$phase -eq 'maximized',$phase.StartsWith('fullscreen'))
+        if ($phase -in 'hotkey','unbound') {
+            [System.Windows.Forms.SendKeys]::SendWait('^+{F8}')
+        }
         if ($phase -eq 'startup') {
             $wall.Activate()
             [System.Windows.Forms.Application]::DoEvents()

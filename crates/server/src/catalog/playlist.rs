@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) async fn tracks(State(state): State<Arc<ServerState>>, Query(q): Query<Params>) -> Api {
-    let id = param(&q, &["id"])?;
+    let id = param(&q, &["id"])
+        .map_err(|_| bad_request(json!({"error":"Missing playlist id","tracks":[]})))?;
     let ne = &state.netease;
     let detail = checked(ne.playlist_detail(id).await?)?;
     let offset = number(&q, "offset", 0) as usize;

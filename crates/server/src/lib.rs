@@ -367,10 +367,17 @@ async fn discover_home(State(state): State<Arc<ServerState>>) -> Json<Value> {
 async fn cuefield_transition(
     State(state): State<Arc<ServerState>>,
     Json(mut req): Json<TransitionRequest>,
-) -> Json<Value> {
+) -> Response {
     let (from, to) = (req.from_key.trim(), req.to_key.trim());
-    if from.is_empty() || to.is_empty() || from == to {
-        return Json(json!({"ok": false, "error": "CUEFIELD_INVALID_PAIR"}));
+    if from.is_empty() || to.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok":false,"error":"CUEFIELD_CACHE_KEYS_REQUIRED"})),
+        )
+            .into_response();
+    }
+    if from == to {
+        return Json(json!({"ok": false, "error": "CUEFIELD_INVALID_PAIR"})).into_response();
     }
     if req.from_map.is_null() {
         req.from_map = beatmap_cache::read_map(&state, from);
@@ -382,9 +389,10 @@ async fn cuefield_transition(
         return Json(json!({
             "ok": false, "error": "CUEFIELD_CACHE_MISS",
             "needFromMap": req.from_map.is_null(), "needToMap": req.to_map.is_null()
-        }));
+        }))
+        .into_response();
     }
-    Json(plan_transition(&req).playback_response())
+    Json(plan_transition(&req).playback_response()).into_response()
 }
 
 async fn cuefield_feedback_get(State(state): State<Arc<ServerState>>) -> Json<Value> {
@@ -603,12 +611,16 @@ async fn qq_search(
     let limit = q
         .get("limit")
         .and_then(|s| s.parse::<u32>().ok())
+        .filter(|n| *n != 0)
         .unwrap_or(12)
-        .clamp(1, 100);
+        .clamp(4, 30);
     let offset = q
         .get("offset")
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(0);
+    if kw.trim().is_empty() {
+        return Json(json!({"provider":"qq","songs":[],"offset":offset,"limit":limit,"nextOffset":offset,"hasMore":false})).into_response();
+    }
     let page = q
         .get("page")
         .and_then(|s| s.parse().ok())
@@ -664,12 +676,16 @@ async fn kugou_search(
     let limit = q
         .get("limit")
         .and_then(|s| s.parse::<u32>().ok())
+        .filter(|n| *n != 0)
         .unwrap_or(12)
-        .clamp(1, 100);
+        .clamp(4, 20);
     let offset = q
         .get("offset")
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(0);
+    if kw.trim().is_empty() {
+        return Json(json!({"provider":"kugou","songs":[],"offset":offset,"limit":limit,"nextOffset":offset,"hasMore":false})).into_response();
+    }
     let page = q
         .get("page")
         .and_then(|s| s.parse().ok())
@@ -781,7 +797,7 @@ async fn proxy_audio(
         .get("url")
         .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
     else {
-        return StatusCode::BAD_REQUEST.into_response();
+        return (StatusCode::BAD_REQUEST, "Missing url").into_response();
     };
     let mut upstream = state
         .http

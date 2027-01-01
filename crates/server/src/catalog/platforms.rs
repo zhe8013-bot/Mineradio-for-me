@@ -229,6 +229,24 @@ async fn qq(
             ])
     };
     match uri.path() {
+        "/api/qq/album/detail" if id().is_err() => Err(bad_request(
+            json!({"provider":"qq","error":"MISSING_ALBUM_MID","album":null,"songs":[]}),
+        )),
+        "/api/qq/artist/detail" if id().is_err() => Err(bad_request(
+            json!({"provider":"qq","error":"MISSING_SINGER_MID","artist":null,"songs":[]}),
+        )),
+        "/api/qq/lyric" if id().is_err() => Err(bad_request(
+            json!({"provider":"qq","error":"Missing QQ song mid or id","lyric":""}),
+        )),
+        "/api/qq/song/comments" if param(&q, &["id", "qqId", "songId", "mid"]).is_err() => Ok(
+            Json(json!({"provider":"qq","error":"Missing QQ song id","comments":[]})),
+        ),
+        "/api/qq/song/url" if id().is_err() => Ok(Json(
+            json!({"provider":"qq","url":"","error":"MISSING_MID","message":"Missing QQ song mid"}),
+        )),
+        "/api/qq/playlist/tracks" if uin.is_empty() && id().is_err() => {
+            Ok(Json(json!({"loggedIn":false,"provider":"qq","tracks":[]})))
+        }
         "/api/qq/lyric" => {
             let v: Value = get("lyric/fcgi-bin/fcg_query_lyric_new.fcg")
                 .query(&[("songmid", id()?), ("nobase64", "1"), ("songtype", "0")])
@@ -417,8 +435,44 @@ async fn qishui(
         .unwrap_or_else(|| offset.to_string());
     let id = || param(&q, &["id", "trackId"]);
     let path = uri.path();
-    if !s.qishui.has_login_cookie() {
+    let logged_in = s.qishui.has_login_cookie();
+    let feed =
+        path == "/api/qishui/playlist/tracks" && id().unwrap_or("qishui-feed") == "qishui-feed";
+    match path {
+        "/api/qishui/lyric" if id().is_err() => {
+            return Ok(Json(
+                json!({"provider":"qishui","lyric":"","tlyric":"","source":"none","error":"Missing Qishui id"}),
+            ));
+        }
+        "/api/qishui/song/comments" if id().is_err() => {
+            return Ok(Json(
+                json!({"provider":"qishui","id":"","comments":[],"total":0,"error":"Missing Qishui track id"}),
+            ));
+        }
+        "/api/qishui/song/url" if id().is_err() => {
+            return Ok(Json(
+                json!({"provider":"qishui","playbackMode":"recommend-match","url":"","playable":false,"trial":false,"loggedIn":logged_in,"playbackKeyReady":false,"restriction":{"provider":"qishui","category":"missing_id","action":"switch_source","message":"Missing Qishui track id","playbackMode":"recommend-match","scope":"luna.openapi.platform.play_core"},"reason":"missing_id","message":"Missing Qishui track id"}),
+            ));
+        }
+        "/api/qishui/search" if param(&q, &["keywords", "q"]).is_err() => {
+            return Ok(Json(
+                json!({"provider":"qishui","configured":logged_in,"songs":[],"message":s.qishui.status_snapshot()["message"]}),
+            ));
+        }
+        _ => {}
+    }
+    if !logged_in {
         match path {
+            "/api/qishui/feed" => {
+                return Ok(Json(
+                    json!({"provider":"qishui","configured":false,"songs":[],"error":"QISHUI_TOKEN_REQUIRED","message":s.qishui.status_snapshot()["message"]}),
+                ));
+            }
+            "/api/qishui/playlist/tracks" if feed => {
+                return Ok(Json(
+                    json!({"provider":"qishui","loggedIn":false,"configured":false,"playlist":{"provider":"qishui","source":"qishui","type":"playlist","id":"qishui-feed","name":"汽水推荐","cover":"","trackCount":0,"playCount":0,"creator":"汽水音乐","subscribed":false,"virtual":true,"playbackMode":"recommend-match"},"tracks":[],"total":0,"error":"QISHUI_TOKEN_REQUIRED","message":s.qishui.status_snapshot()["message"]}),
+                ));
+            }
             "/api/qishui/user/playlists" => {
                 return Ok(Json(json!({"provider":"qishui","loggedIn":false,
                 "configured":false,"playlists":[],"error":"QISHUI_TOKEN_REQUIRED",
@@ -449,7 +503,7 @@ async fn qishui(
             "feed/song-tab",
             json!({"cursor":cursor,"cnt":limit,"count":limit}),
         ),
-        "/api/qishui/playlist/tracks" if id()? == "qishui-feed" => {
+        "/api/qishui/playlist/tracks" if feed => {
             ("feed/song-tab", json!({"cursor":cursor,"count":limit}))
         }
         "/api/qishui/playlist/tracks" => (
@@ -815,7 +869,21 @@ async fn kugou(
 ) -> Api {
     let (limit, offset) = page(&q);
     let hash = || param(&q, &["hash", "id"]);
+    let (uid, token) = s.kugou.extract_auth();
+    let anonymous = uid.is_empty() || token.is_empty();
     match uri.path() {
+        "/api/kugou/lyric" if hash().is_err() => Err(bad_request(
+            json!({"provider":"kugou","error":"Missing Kugou hash","lyric":""}),
+        )),
+        "/api/kugou/song/url" if hash().is_err() => Ok(Json(
+            json!({"provider":"kugou","url":"","playable":false,"error":"MISSING_HASH","message":"缺少酷狗歌曲 hash"}),
+        )),
+        "/api/kugou/playlist/tracks" if anonymous => Ok(Json(
+            json!({"provider":"kugou","tracks":[],"total":0,"error":"KUGOU_AUTH_REQUIRED","message":"酷狗登录未完成"}),
+        )),
+        "/api/kugou/recommendations" if anonymous => Ok(Json(
+            json!({"provider":"kugou","loggedIn":false,"songs":[],"error":"KUGOU_AUTH_REQUIRED"}),
+        )),
         "/api/kugou/lyric" => {
             let duration = number(&q, "duration", 0) as u64;
             let result = s
@@ -908,6 +976,13 @@ async fn kugou_write(
     OriginalUri(uri): OriginalUri,
     Json(body): Json<Value>,
 ) -> Api {
+    let (uid, token) = s.kugou.extract_auth();
+    if uid.is_empty() || token.is_empty() {
+        return Err(Failure::Payload(
+            StatusCode::UNAUTHORIZED,
+            json!({"provider":"kugou","success":false,"error":"KUGOU_AUTH_REQUIRED"}),
+        ));
+    }
     let song = first(&body, &["/song", ""]);
     let hash = text(first(song, &["/hash", "/fileHash", "/id"]));
     if hash.is_empty() {

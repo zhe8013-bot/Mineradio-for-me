@@ -9,13 +9,15 @@ pub(super) fn routes() -> Router<Arc<ServerState>> {
 }
 
 async fn beatmap(State(s): State<Arc<ServerState>>, Query(q): Query<Params>) -> Api {
-    let url = reqwest::Url::parse(param(&q, &["url"])?).map_err(|_| INVALID)?;
+    let invalid_url = || bad_request(json!({"error":"Invalid audio url"}));
+    let url = reqwest::Url::parse(param(&q, &["url"]).map_err(|_| invalid_url())?)
+        .map_err(|_| invalid_url())?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.host_str().is_some_and(|host| {
             host.ends_with(".music.126.net") || host.ends_with(".music.163.com")
         })
     {
-        return Err(INVALID);
+        return Err(invalid_url());
     }
     let intro = q
         .get("intro")
@@ -42,7 +44,10 @@ async fn beatmap(State(s): State<Arc<ServerState>>, Query(q): Query<Params>) -> 
                 data.extend_from_slice(&chunk[..bound - data.len()]);
                 break;
             }
-            return Err(Failure(StatusCode::PAYLOAD_TOO_LARGE, "PODCAST_TOO_LARGE"));
+            return Err(Failure::Code(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "PODCAST_TOO_LARGE",
+            ));
         }
         data.extend_from_slice(&chunk);
     }
@@ -51,7 +56,7 @@ async fn beatmap(State(s): State<Arc<ServerState>>, Query(q): Query<Params>) -> 
     })
     .await
     .map_err(|_| UPSTREAM)?
-    .map_err(|_| Failure(StatusCode::UNPROCESSABLE_ENTITY, "DECODE_FAILED"))?;
+    .map_err(|_| Failure::Code(StatusCode::UNPROCESSABLE_ENTITY, "DECODE_FAILED"))?;
     let mut out = json!(map);
     if intro.is_some() {
         out["partial"] = json!(true);
@@ -61,6 +66,15 @@ async fn beatmap(State(s): State<Arc<ServerState>>, Query(q): Query<Params>) -> 
 }
 
 async fn location(State(s): State<Arc<ServerState>>) -> Api {
+    lookup_location(&s).await.map_err(|_| {
+        Failure::Payload(
+            StatusCode::BAD_GATEWAY,
+            json!({"ok":false,"error":"PROVIDER_UNAVAILABLE","location":null}),
+        )
+    })
+}
+
+async fn lookup_location(s: &ServerState) -> Api {
     let v: Value = s
         .http
         .client
@@ -79,6 +93,53 @@ async fn location(State(s): State<Arc<ServerState>>) -> Api {
 }
 async fn weather(State(s): State<Arc<ServerState>>, Query(q): Query<Params>) -> Api {
     let city = param(&q, &["city", "q"]).unwrap_or("上海");
+    let timestamp = || chrono::Utc::now().timestamp_millis();
+    let (mut weather, queries) = match forecast(&s, &q, city).await {
+        Ok(result) => result,
+        Err(_) => (
+            json!({"provider":"open-meteo","location":{"name":city,"country":"","admin1":"","latitude":null,"longitude":null,
+                "timezone":param(&q,&["timezone"]).unwrap_or("Asia/Shanghai"),"fallback":true},
+                "label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,
+                "precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"",
+                "error":"PROVIDER_UNAVAILABLE","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌",
+                "energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}),
+            vec![
+                "孙燕姿 天黑黑",
+                "周杰伦 晴天",
+                "五月天 温柔",
+                "陈奕迅 稳稳的幸福",
+            ],
+        ),
+    };
+    weather["updatedAt"] = json!(timestamp());
+    let mut songs = Vec::new();
+    for seed in &queries {
+        if let Ok(data) = s.netease.search(seed, 18, 0, 1).await {
+            for row in list(&data, &["/result/songs"]) {
+                let song = map_netease_song(row);
+                if !songs.iter().any(|other: &Value| other["id"] == song["id"]) {
+                    songs.push(song);
+                }
+            }
+            if songs.len() >= 18 {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    songs.truncate(18);
+    Ok(Json(
+        json!({"ok":true,"weather":weather,"radio":{"title":weather["mood"]["title"],
+        "subtitle":weather["mood"]["tagline"],"seedQueries":queries,"songs":songs,"updatedAt":timestamp()}}),
+    ))
+}
+
+async fn forecast(
+    s: &ServerState,
+    q: &Params,
+    city: &str,
+) -> Result<(Value, Vec<&'static str>), Failure> {
     let coord = |k: &str, max: f64| {
         q.get(k)
             .and_then(|v| v.parse::<f64>().ok())
@@ -110,7 +171,7 @@ async fn weather(State(s): State<Arc<ServerState>>, Query(q): Query<Params>) -> 
         .query(&[
             ("latitude", lat.to_string()),
             ("longitude", lon.to_string()),
-            ("current", "temperature_2m,weather_code,is_day".into()),
+            ("current", "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,cloud_cover,wind_speed_10m,wind_gusts_10m,weather_code,is_day".into()),
             ("timezone", "auto".into()),
         ])
         .send()
@@ -119,17 +180,22 @@ async fn weather(State(s): State<Arc<ServerState>>, Query(q): Query<Params>) -> 
         .json()
         .await?;
     let now = &v["current"];
-    let (condition, seed) = match now["weather_code"].as_u64().ok_or(UPSTREAM)? {
-        71..=77 | 85..=86 => ("雪", "下雪 冬日 钢琴"),
-        51..=70 | 80..=84 | 95.. => ("雨", "雨天 治愈 民谣"),
-        _ if now["is_day"] == 0 => ("夜晚", "夜晚 舒缓 轻音乐"),
-        0..=1 => ("晴", "晴天 活力 流行"),
-        _ => ("多云", "阴天 放松 爵士"),
+    let (key, condition, seed) = match now["weather_code"].as_u64().ok_or(UPSTREAM)? {
+        71..=77 | 85..=86 => ("snow", "雪", "下雪 冬日 钢琴"),
+        51..=70 | 80..=84 | 95.. => ("rain", "雨", "雨天 治愈 民谣"),
+        _ if now["is_day"] == 0 => ("night", "夜晚", "夜晚 舒缓 轻音乐"),
+        0..=1 => ("sunny", "晴", "晴天 活力 流行"),
+        _ => ("cloudy", "多云", "阴天 放松 爵士"),
     };
-    let songs = s.netease.search(seed, 18, 0, 1).await?;
-    Ok(Json(
-        json!({"ok":true,"weather":{"city":city,"latitude":lat,"longitude":lon,"temperature":now["temperature_2m"],"condition":condition,"label":condition},
-        "radio":{"title":format!("{city} · {condition}"),"subtitle":seed,"seedQueries":[seed],"songs":list(&songs,&["/result/songs"]).iter().map(map_netease_song).collect::<Vec<_>>()}}),
+    Ok((
+        json!({"provider":"open-meteo","city":city,"latitude":lat,"longitude":lon,
+        "location":{"name":city,"latitude":lat,"longitude":lon,"timezone":v["timezone"]},
+        "temperature":now["temperature_2m"],"condition":condition,"label":condition,
+        "weatherCode":now["weather_code"],"isDay":now["is_day"] == 1,"time":now["time"],
+        "apparentTemperature":now["apparent_temperature"],"humidity":now["relative_humidity_2m"],
+        "precipitation":now["precipitation"],"cloudCover":now["cloud_cover"],"windSpeed":now["wind_speed_10m"],
+        "windGusts":now["wind_gusts_10m"],"mood":{"key":key,"title":format!("{city} · {condition}"),"tagline":seed,"keywords":[seed]}}),
+        vec![seed],
     ))
 }
 

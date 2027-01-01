@@ -1,5 +1,7 @@
 """Compare both HTTP servers in isolated empty profiles. No account or external services required."""
 import http.client
+import http.server
+import threading
 import json
 import os
 import pathlib
@@ -36,7 +38,18 @@ def run(tmp, legacy):
     env = dict(HOME=str(tmp), HOST="127.0.0.1", PORT=str(port), MINERADIO_USER_DATA_DIR=str(tmp / "data"),
                MINERADIO_BEAT_CACHE_DIR=str(tmp / "beats"), MINERADIO_LOGIN_EASTER_EGG_GATE_FILE=str(tmp / "locked"),
                NODE_PATH=str(ROOT / "node_modules"), PATH=str(tmp), XDG_CONFIG_HOME=str(tmp))
+    env.update(HTTPS_PROXY="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1", NO_PROXY="127.0.0.1,localhost")
     if legacy:
+        env["NODE_OPTIONS"] = "--require=./offline.cjs"
+        (tmp / "offline.cjs").write_text("""
+const dns = require('dns'), lookup = dns.lookup, fetchLocal = global.fetch;
+dns.lookup = (name, opts, cb) => name === '127.0.0.1' ? lookup(name, opts, cb)
+    : process.nextTick(cb || opts, new Error('offline'));
+global.fetch = async (url, options) => {
+    if (new URL(url).hostname !== '127.0.0.1') throw Error('offline');
+    return fetchLocal(url, options);
+};
+""")
         # No user data, old cookies, or server caches in the working directory.
         files = subprocess.check_output(["git", "ls-files", "--", "*.js", "package.json"], cwd=ROOT, text=True)
         for f in files.splitlines():
@@ -77,6 +90,8 @@ def request(port, case, body):
         conn.request("POST" if post else "GET", "/api/" + case.lstrip("+"), json.dumps(body) if post else None,
                      {"Content-Type": "application/json"})
         resp = conn.getresponse()
+        if case in ("audio", "cover"):
+            return resp.status, resp.read().decode()
         return resp.status, json.loads(resp.read() or "null")
     finally:
         conn.close()
@@ -101,22 +116,102 @@ def cases():
                                      "durationMs": duration, "listenMs": listened}
 
 
-def check_remaining_routes(port, samples):
-    # Check registration and allowed methods without invoking an online
-    # provider. A static fallback is not a successful API match.
+# Expected status on the isolated Node server. Every entry invokes both handlers.
+EXTRA = {
+    200: """discover/home kugou/playlist/tracks kugou/recommendations kugou/search kugou/song/url
+        podcast/search qishui/feed qishui/lyric qishui/playlist/tracks qishui/search qishui/song/comments
+        qishui/song/url qq/playlist/tracks qq/search qq/song/comments qq/song/url song/url
+        update/latest weather/radio""",
+    400: """album/detail artist/detail audio cover +cuefield/transition kugou/lyric lyric playlist/tracks
+        podcast/detail podcast/dj-beatmap podcast/programs qq/album/detail qq/artist/detail qq/lyric song/comments""",
+    401: "+kugou/playlist/add-song +kugou/song/like",
+    500: """podcast/hot +qishui/album/collect +qishui/playlist/add-song +qishui/playlist/collect
+        +qishui/song/like search weather/ip-location""",
+}
+
+
+def check_pair(case, expected, old, new):
+    code, left = request(old, case, {})
+    status, right = request(new, case, {})
+    assert code == expected, (case, code, expected)
+    print(case, code, status)
+    # Preserve deliberate differences in validation and upstream error reporting.
+    if case.startswith("+qishui/"):
+        assert left["success"] is False and left["error"].startswith("Missing Qishui")
+        assert (status, right) == (401, {"loggedIn": False, "error": "LOGIN_REQUIRED"})
+        return
+    if case == "search":
+        assert status == 200 and left["songs"] == right["songs"] == [] and right["hasMore"] is False
+        return
+    if case == "song/url":
+        assert left["playable"] is False and left["reason"] == "login_required"
+        assert (status, right) == (400, {"error": "Missing song id"})
+        return
+    if case in ("weather/ip-location", "podcast/hot"):
+        assert status == 502 and right.pop("error") == "PROVIDER_UNAVAILABLE"
+        if case == "weather/ip-location":
+            assert left.pop("error") and right["location"] is None and right["ok"] is False
+        else:
+            assert right["podcasts"] == []
+    else:
+        assert status == code, case
+    if case == "update/latest":
+        for data in (left, right):
+            assert data["configured"] and data["currentVersion"] == data["latestVersion"]
+            assert data["updateAvailable"] is False and data["release"]["summary"]
+        assert right["ok"] is False and right["error"] and left["reason"]
+        return
+    if case == "discover/home":
+        for data in (left, right):
+            assert data.pop("updatedAt") > 0 and data["loggedIn"] is False
+    if case.split("?")[0] == "weather/radio":
+        for data in (left, right):
+            assert data["weather"].pop("error") and data["weather"]["location"]["fallback"]
+            assert data["weather"].pop("updatedAt") > 0 and data["radio"].pop("updatedAt") > 0
+    assert left == right, (case, left, right)
+
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        partial = self.headers.get("Range") == "bytes=2-4"
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Type", "audio/mpeg" if partial else "image/jpeg")
+        if partial:
+            self.send_header("Content-Range", "bytes 2-4/7")
+        self.end_headers()
+        self.wfile.write(b"xtu" if partial else b"fixture")
+
+
+def check_remaining_routes(old, new, samples):
     exercised = {"/api/" + case.lstrip("+").split("?")[0] for case, _ in samples}
-    remaining = ROUTES - exercised
-    for path in sorted(remaining):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    extra = {"/api/" + case.lstrip("+") for group in EXTRA.values() for case in group.split()}
+    assert extra == ROUTES - exercised, extra ^ (ROUTES - exercised)
+    for expected, group in EXTRA.items():
+        for case in group.split():
+            check_pair(case, expected, old, new)
+    print(len(exercised) + len(extra), "distinct paths with paired requests")
+    for case in ("qq/search?offset=8&limit=100", "kugou/search?offset=4&limit=1", "weather/radio?city=Paris"):
+        check_pair(case, 200, old, new)
+    with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            conn.request("OPTIONS", path)
-            result = conn.getresponse()
-            methods = set((result.getheader("Allow") or "").replace(" ", "").split(","))
-            assert result.status == 405 and methods & {"GET", "POST"}, (path, result.status, methods)
-            result.read()
+            for port in (old, new):
+                for path in ("cover", "audio"):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        headers = {"Range": "bytes=2-4"} if path == "audio" else {}
+                        conn.request("GET", f"/api/{path}?url=http://127.0.0.1:{server.server_port}/fixture", headers=headers)
+                        result = conn.getresponse()
+                        if path == "audio":
+                            assert result.getheader("Content-Range") == "bytes 2-4/7"
+                            assert (result.status, result.read()) == (206, b"xtu")
+                        else:
+                            assert result.getheader("Content-Type") == "image/jpeg"
+                            assert (result.status, result.read()) == (200, b"fixture")
+                    finally:
+                        conn.close()
         finally:
-            conn.close()
-    print(len(exercised), "distinct paths with paired requests,", len(remaining), "additional route checks")
+            server.shutdown()
 
 
 def contract(case, result):
@@ -150,7 +245,7 @@ def compare():
             same = 0
             failures = []
             samples = list(cases())
-            check_remaining_routes(new, samples)
+            check_remaining_routes(old, new, samples)
             cache_hits = []
             for case, data in samples:
                 left, right = request(old, case, data), request(new, case, data)

@@ -29,6 +29,30 @@ div{position:fixed;inset:40%;background:#e2359d}
   function check(value, description) {
     if (!value) throw new Error(description);
   }
+  const {playlist} = await api.createBuiltInPlaylist('CI');
+  const id = playlist.id;
+  check((await api.renameBuiltInPlaylist(id,'CI renamed')).playlist.name==='CI renamed','rename');
+  for (const name of ['101','102','102']) {
+    const added = await api.addBuiltInPlaylistTrack(id,{provider:'netease',id:name,name});
+    check(added.ok,'add track');
+  }
+  check((await api.reorderBuiltInPlaylistTrack(id,1,0)).ok,'reorder');
+  const page = await api.readBuiltInPlaylist(id,{limit:1});
+  check(page.total===2 && page.hasMore && page.tracks[0].name==='102','playlist order and deduplication');
+  check((await api.removeBuiltInPlaylistTrack(id,0)).ok,'remove track');
+  check((await api.deleteBuiltInPlaylist(id)).ok,'delete playlist');
+  check(!(await api.listBuiltInPlaylists()).playlists.some(p=>p.id===id),'playlist removed');
+
+  const actions = [];
+  const unlisten = api.onGlobalHotkey(event=>actions.push(event.action));
+  const binding = {action:'playPause',accelerator:'Ctrl+Shift+F8'};
+  check((await api.configureGlobalHotkeys([binding])).results[0].registered,'register hotkey');
+  await report('hotkey');
+  check(actions.join(',')==='playPause','native hotkey event');
+  check((await api.configureGlobalHotkeys([])).ok,'clear hotkey');
+  await report('unbound');
+  check(actions.length===1,'stale hotkey binding');
+  unlisten();
   const cache = await api.getCacheSettings();
   check(cache.ok && !cache.settings.restartRequired, 'cache startup');
   await api.writeLyricCache('fixture', {lines:['fixture']});
@@ -41,6 +65,11 @@ div{position:fixed;inset:40%;background:#e2359d}
   await api.minimize();
   await delay(900);
   check((await api.getState()).isMinimized,'minimize');
+  check((await api.trimAppMemory({reason:'automatic'})).reason==='disabled','disabled trim');
+  await api.configureMemoryReduct({appTrimEnabled:true,backgroundTrimEnabled:true,enabled:false});
+  const trim = await api.trimAppMemory({reason:'automatic'});
+  check(trim.ok && trim.after.totalMB>0 && trim.webviewsTrimmed>0,'background trim '+JSON.stringify(trim));
+  await api.configureMemoryReduct({appTrimEnabled:false,backgroundTrimEnabled:false,enabled:false});
   await api.restore();
   await delay(600);
   await api.setCloseBehavior('tray');

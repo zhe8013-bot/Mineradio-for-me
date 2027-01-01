@@ -49,20 +49,31 @@ pub(super) fn routes() -> Router<Arc<ServerState>> {
 type Params = HashMap<String, String>;
 type Api = Result<Json<Value>, Failure>;
 #[derive(Debug)]
-struct Failure(StatusCode, &'static str);
-const INVALID: Failure = Failure(StatusCode::BAD_REQUEST, "INVALID_ARGUMENT");
-const LOGIN: Failure = Failure(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
-const UPSTREAM: Failure = Failure(StatusCode::BAD_GATEWAY, "PROVIDER_UNAVAILABLE");
+enum Failure {
+    Code(StatusCode, &'static str),
+    Payload(StatusCode, Value),
+}
+fn bad_request(body: Value) -> Failure {
+    Failure::Payload(StatusCode::BAD_REQUEST, body)
+}
+const INVALID: Failure = Failure::Code(StatusCode::BAD_REQUEST, "INVALID_ARGUMENT");
+const LOGIN: Failure = Failure::Code(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
+const UPSTREAM: Failure = Failure::Code(StatusCode::BAD_GATEWAY, "PROVIDER_UNAVAILABLE");
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        if self.0 == StatusCode::UNAUTHORIZED {
-            return (self.0, Json(json!({"loggedIn":false,"error":self.1}))).into_response();
+        match self {
+            Self::Payload(status, body) => (status, Json(body)).into_response(),
+            Self::Code(StatusCode::UNAUTHORIZED, code) => (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"loggedIn":false,"error":code})),
+            )
+                .into_response(),
+            Self::Code(status, code) => (
+                status,
+                Json(json!({"ok":false,"success":false,"error":code})),
+            )
+                .into_response(),
         }
-        (
-            self.0,
-            Json(json!({"ok":false,"success":false,"error":self.1})),
-        )
-            .into_response()
     }
 }
 impl From<ProviderError> for Failure {
@@ -77,7 +88,7 @@ impl From<reqwest::Error> for Failure {
 }
 impl From<std::io::Error> for Failure {
     fn from(_: std::io::Error) -> Self {
-        Failure(StatusCode::INTERNAL_SERVER_ERROR, "STORAGE_UNAVAILABLE")
+        Failure::Code(StatusCode::INTERNAL_SERVER_ERROR, "STORAGE_UNAVAILABLE")
     }
 }
 fn text(v: &Value) -> String {
@@ -369,19 +380,34 @@ async fn podcast(
             .collect();
         return Ok(Json(json!({"loggedIn":true,"collections":groups})));
     }
-    let id = || numeric(param(&q, &["id", "rid"])?);
+    let id = || {
+        numeric(param(&q, &["id", "rid"]).map_err(|_| {
+            bad_request(if path.ends_with("/programs") {
+                json!({"error":"Missing podcast id","programs":[]})
+            } else {
+                json!({"error":"Missing podcast id"})
+            })
+        })?)
+    };
     let data = checked(match path {
         "/api/podcast/search" => {
-            ne.search(param(&q, &["keywords", "q"])?, limit, offset, 1009)
-                .await?
+            let Ok(keyword) = param(&q, &["keywords", "q"]) else {
+                return Ok(Json(json!({"podcasts":[]})));
+            };
+            ne.search(keyword, limit, offset, 1009).await?
         }
-        "/api/podcast/hot" => {
-            ne.eapi_post(
+        "/api/podcast/hot" => ne
+            .eapi_post(
                 "/api/djradio/hot/v1",
                 json!({"limit":limit,"offset":offset}),
             )
-            .await?
-        }
+            .await
+            .map_err(|_| {
+                Failure::Payload(
+                    StatusCode::BAD_GATEWAY,
+                    json!({"podcasts":[],"error":"PROVIDER_UNAVAILABLE"}),
+                )
+            })?,
         "/api/podcast/detail" => {
             ne.eapi_post("/api/djradio/v2/get", json!({"id":id()?}))
                 .await?
@@ -435,7 +461,15 @@ async fn details(
     Query(q): Query<Params>,
 ) -> Api {
     let ne = &state.netease;
-    let id = numeric(param(&q, &["id", "albumId"])?)?;
+    let id = numeric(param(&q, &["id", "albumId"]).map_err(|_| {
+        bad_request(match uri.path() {
+            "/api/album/detail" => {
+                json!({"provider":"netease","error":"Missing album id","album":null,"songs":[]})
+            }
+            "/api/artist/detail" => json!({"error":"Missing artist id","songs":[]}),
+            _ => json!({"error":"Missing song id","comments":[]}),
+        })
+    })?)?;
     let (limit, offset) = page(&q);
     match uri.path() {
         "/api/artist/detail" => {
