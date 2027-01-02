@@ -1,0 +1,11 @@
+{
+  "providers": ["wy", "cloud", "music", "song", "qq", "local", "spotify", "unknown"],
+  "pages": [["0", "2"], ["2", "2"], ["bad", "-1"]],
+  "http": [
+    ["playlist/tracks?offset=-1&limit=bad", {}],
+    ["user/playlists?offset=-1&limit=bad", {}],
+    ["+playlist/create", {}],
+    ["listen/total?provider=unknown", {}],
+    ["+listen/report", {"song":{"id":"1","provider":"unknown"},"sessionId":"synthetic","listenMs":25000,"durationMs":30000}]
+  ]
+}

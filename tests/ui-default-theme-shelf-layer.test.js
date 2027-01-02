@@ -87,6 +87,38 @@ test('first-launch UI accent defaults and missing-field fallback stay white', ()
   );
 });
 
+test('first-launch glass uses the packaged offset and keeps the RGB channels centered', () => {
+  const { snapshot } = JSON.parse(read('public/default-user-fx-archive.json'));
+  const offsets = {};
+  const filter = {
+    querySelector(selector) {
+      const channel = selector.match(/result="([^"]+)"/)[1];
+      return { setAttribute(key, value) { if (key === 'dx') offsets[channel] = Number(value); } };
+    },
+  };
+  const context = vm.createContext({
+    VISUAL_PRESET_SCHEMA: snapshot.visualPresetSchema,
+    window: { addEventListener() {} },
+    document: { addEventListener() {}, getElementById: () => filter },
+  });
+  for (const module of ['00-state/04-fx-defaults', '00-state/05-packaged-fx-archive',
+    '02-visual/04-visual-settings-persistence', '05-playback/15-control-glass-animations']) {
+    vm.runInContext(read(`public/js/modules/${module}.js`), context, { filename: module });
+  }
+
+  context.fx = context.clonePackagedDefaultFxSnapshot();
+  assert.equal(snapshot.controlGlassChromaticOffset, 50);
+  assert.equal(context.fx.controlGlassChromaticOffset, snapshot.controlGlassChromaticOffset);
+  for (const [input, expected] of [[undefined, 50], [0, 30], [200, 140]]) {
+    context.fx.controlGlassChromaticOffset = input;
+    context.applyControlGlassChromaticOffset();
+    assert.equal(context.fx.controlGlassChromaticOffset, expected);
+    assert.equal(offsets.dispGreenShifted, -90);
+    assert.ok(offsets.dispRedShifted < -90);
+    assert.equal((offsets.dispRedShifted + offsets.dispBlueShifted) / 2, -90);
+  }
+});
+
 test('persistent shelf stays behind lyrics until selection or detail raises it', () => {
   const shelf = read('public/js/modules/04-shelf/01-manager-core.js');
   const detail = read('public/js/modules/04-shelf/03-content-list-manager.js');

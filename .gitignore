@@ -40,6 +40,19 @@ cache-settings.json
 desktop-behavior.json
 cuefield-feedback.jsonl
 startup-state.json
+built-in-playlists.json
+local-music-library.json
+wallpaper-engine-library.json
+wallpaper-folders.json
+wallpaper-runtime.json
+**/WebView2/EBWebView/
+**/chromium/Mineradio/
+**/chromium/Mineradio_Beat/
+electron-import-v1.json
+electron-import-native-v1.json
+before-import-*.json
+lyric-cache/
+beatmaps/
 Partitions/
 Network/
 Local State

@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires isolated runner' }
 $root = Join-Path $env:RUNNER_TEMP 'upgrade-profile'
+if (Test-Path $root) { throw 'Expected a fresh migration profile' }
 $old = Join-Path $root 'Mineradio'
 $new = Join-Path $root 'Mineradio-Rust-Trial'
 $electron = (Resolve-Path 'node_modules/electron/dist/electron.exe').Path
@@ -19,12 +20,48 @@ using System.Runtime.InteropServices;
 public static class ImportUI {
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h,uint msg, IntPtr w, IntPtr l);
-    public static bool Accept(IntPtr h){
-        var button=GetDlgItem(h,6);
-        return button!=IntPtr.Zero && GetDlgItem(h,7)!=IntPtr.Zero && PostMessageW(button,0xf5,IntPtr.Zero,IntPtr.Zero);
+    public static bool Answer(IntPtr h, int id){
+        var button=GetDlgItem(h,id);
+        return button!=IntPtr.Zero && GetDlgItem(h,6)!=IntPtr.Zero && GetDlgItem(h,7)!=IntPtr.Zero && PostMessageW(button,0xf5,IntPtr.Zero,IntPtr.Zero);
     }
 }
 '@
+# Separate synthetic profile. Cancel must prompt again, No must persist a skip.
+$declineRoot = Join-Path $env:RUNNER_TEMP 'decline-profile'
+if (Test-Path $declineRoot) { throw 'Expected a fresh decline profile' }
+$declineOld = Join-Path $declineRoot 'Mineradio'
+$declineNew = Join-Path $declineRoot 'Mineradio-Rust-Trial'
+New-Item -ItemType Directory $declineOld | Out-Null
+$fixture = Join-Path $declineOld 'built-in-playlists.json'
+Set-Content $fixture '{"version":1,"playlists":[{"id":"reject","name":"No import","createdAt":1,"updatedAt":1,"tracks":[]}]}'
+$original = (Get-FileHash $fixture).Hash
+$env:APPDATA = $declineRoot
+foreach ($answer in @(2,7)) {
+    $player = Start-Process '.\Mineradio-Rust-Trial\Mineradio.exe' -PassThru
+    $answered = $false
+    try {
+        for ($i=0; $i -lt 120; $i++) {
+            Start-Sleep -Milliseconds 500
+            $player.Refresh()
+            if ($player.HasExited) { throw 'Unexpected exit during migration refusal' }
+            if (!$answered -and $player.MainWindowTitle -eq 'Mineradio · 导入旧版数据') {
+                $answered = [ImportUI]::Answer($player.MainWindowHandle,$answer)
+            }
+            if ($answered -and $player.MainWindowTitle -eq 'Mineradio') { break }
+        }
+        if ($i -ge 120) { throw 'Missing migration prompt or main window after refusal' }
+        $done = Join-Path $declineNew 'electron-import-v1.json'
+        if ($answer -eq 2 -and (Test-Path $done)) { throw 'Cancel suppressed future prompts' }
+        if ($answer -eq 7 -and (Get-Content $done -Raw | ConvertFrom-Json).skipped -ne $true) { throw 'No was not recorded' }
+        if ((Test-Path "$declineNew/electron-import-native-v1.json") -or
+            ((Test-Path "$declineNew/built-in-playlists.json") -and
+             (Select-String -Quiet -SimpleMatch 'reject' -Path "$declineNew/built-in-playlists.json"))) { throw 'Imported without consent' }
+        if ((Get-FileHash $fixture).Hash -ne $original) { throw 'Decline changed the source' }
+    } finally {
+        if (!$player.HasExited) { $player.Kill(); $player.WaitForExit() }
+    }
+}
+$env:APPDATA = $root
 $app=Start-Process '.\Mineradio-Rust-Trial\Mineradio.exe' -PassThru
 $accepted=$false
 try {
@@ -33,7 +70,7 @@ try {
         $app.Refresh()
         if ($app.HasExited) { throw "Unexpected exit $($app.ExitCode)" }
         if (!$accepted -and $app.MainWindowTitle -eq 'Mineradio · 导入旧版数据') {
-            $accepted=[ImportUI]::Accept($app.MainWindowHandle)
+            $accepted=[ImportUI]::Answer($app.MainWindowHandle,6)
         }
         if (Test-Path "$new/current-fx-autosave.json") {
             $result=(Get-Content "$new/current-fx-autosave.json" -Raw | ConvertFrom-Json).migrationTest

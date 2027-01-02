@@ -1521,6 +1521,11 @@ function wallpaperRawPropertiesIndex(args) {
   return rawIndex;
 }
 
+// Only the command's executable follows the target platform. Staging uses the host filesystem.
+function wallpaperControlPath(platform) {
+  return platform === 'win32' ? path.win32 : path;
+}
+
 function verbatimWallpaperControlArguments(args) {
   const rawIndex = wallpaperRawPropertiesIndex(args);
   if (rawIndex < 0) return null;
@@ -2701,6 +2706,7 @@ class WallpaperEngineRuntime {
     return new Promise((resolve, reject) => {
       try {
         const verbatimArgs = verbatimWallpaperControlArguments(args);
+        const path = wallpaperControlPath(this.platform);
         const controlExecutable = verbatimArgs ? path.basename(executable) : executable;
         const controlArgs = verbatimArgs || args;
         this.controlExecFile(controlExecutable, controlArgs, {

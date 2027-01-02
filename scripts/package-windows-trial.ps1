@@ -120,8 +120,12 @@ try {
         Write-Host "Mineradio exited cleanly ($($app.ExitCode))"
     }
 }
+# Uninstall must leave unrelated files even within a packaged subdirectory.
+$sentinel = New-Item -ItemType File -Path "$installed\public\unrelated-fixture.txt" -Value 'keep'
+$expected = (Get-FileHash -LiteralPath $sentinel.FullName).Hash
 $remove = Start-Process "$installed\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
 if ($remove.ExitCode -ne 0 -or (Test-Path "$installed\Mineradio.exe")) { throw 'Uninstall failed' }
+if ((Get-FileHash -LiteralPath $sentinel.FullName).Hash -ne $expected) { throw 'Uninstall changed unrelated data' }
 Write-Host 'Silent installation and uninstall passed'
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, (Join-Path $PWD "release/$zip"), [IO.Compression.CompressionLevel]::Optimal, $true)
 $sha = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($setup)))

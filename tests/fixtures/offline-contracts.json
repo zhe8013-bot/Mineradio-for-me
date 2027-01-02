@@ -1,0 +1,37 @@
+{
+  "providers": [
+    {"input":"wy","core":"netease","playback":"netease","report":"wy"},
+    {"input":"cloud","core":null,"playback":"netease","report":"cloud"},
+    {"input":"music","core":null,"playback":"netease","report":"netease"},
+    {"input":"song","core":null,"playback":"netease","report":"netease"},
+    {"input":"qq","core":"qq","playback":"qq","report":"qq"},
+    {"input":"local","core":"local","playback":"netease","report":"local"},
+    {"input":"spotify","core":null,"playback":"spotify","report":"spotify"},
+    {"input":"unknown","core":null,"playback":"netease","report":"unknown"}
+  ],
+  "http": [
+    {"case":"playlist/tracks?offset=-1&limit=bad","status":400,"body":{"error":"Missing playlist id","tracks":[]}},
+    {"case":"user/playlists?offset=-1&limit=bad","status":200,"body":{"loggedIn":false,"playlists":[]}},
+    {"case":"+playlist/create","status":401,"body":{"error":"LOGIN_REQUIRED","loggedIn":false}},
+    {"case":"listen/total?provider=unknown","status":200,
+     "body":{"provider":"","supported":false,"accountDurationSync":"unsupported"},
+     "rust":{"provider":"unknown","supported":false,"accountDurationSync":"unsupported"}},
+    {"case":"+listen/report","status":200,
+     "input":{"song":{"id":"1","provider":"unknown"},"sessionId":"synthetic","listenMs":25000,"durationMs":30000},
+     "body":{"provider":"unknown","songId":"1","sessionId":"synthetic","listenMs":25000,"durationMs":30000,
+       "eligible":false,"localRecorded":true,"platformSubmitted":false,"historySynced":false,
+       "accountDurationSync":"unsupported","accepted":false,"reason":"LISTEN_REPORT_NOT_ELIGIBLE","requiredMs":24000}}
+  ],
+  "playlist":{"trackIds":[1,2,3],"tracks":[{"id":1},{"id":3}]},
+  "pages":[
+    {"query":{"offset":"0","limit":"2"},
+     "node":{"ids":[1],"total":3,"offset":0,"limit":2,"nextOffset":2,"hasMore":true},
+     "rust":{"ids":[1],"total":3,"offset":0,"limit":2,"nextOffset":2,"hasMore":true,"partial":true}},
+    {"query":{"offset":"2","limit":"2"},
+     "node":{"ids":[3],"total":3,"offset":2,"limit":2,"nextOffset":3,"hasMore":false},
+     "rust":{"ids":[3],"total":3,"offset":2,"limit":2,"nextOffset":3,"hasMore":false,"partial":true}},
+    {"query":{"offset":"bad","limit":"-1"},
+     "node":{"ids":[1],"total":3,"offset":0,"limit":1,"nextOffset":1,"hasMore":true},
+     "rust":{"ids":[1,3],"total":3,"offset":0,"limit":3,"nextOffset":3,"hasMore":false,"partial":false}}
+  ]
+}

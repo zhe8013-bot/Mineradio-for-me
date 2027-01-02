@@ -42,6 +42,7 @@ function resolveRcedit(projectDir) {
 
 module.exports = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
+  require('../scripts/check-private-paths').checkTree(context.appOutDir);
 
   const appName = context.packager.appInfo.productFilename || 'Mineradio';
   const productName = context.packager.appInfo.productName || appName;

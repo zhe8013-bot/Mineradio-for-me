@@ -103,6 +103,7 @@ def cases():
     for path in sorted(ROUTES):
         if path.startswith("/api/spotify") and path != "/api/spotify/status":
             yield path.removeprefix("/api/"), {}
+    yield "+spotify/logout", {}
     yield "beatmap/cache?key=mr%3Afixture", {}
     yield "+beatmap/cache", {}
     yield "+beatmap/cache", {"key": "mr:fixture", "map": {"bpm": 111, "beats": [0, .54]},
@@ -231,8 +232,8 @@ def contract(case, result):
             assert pathlib.Path(body.pop("dir")).name == "beats"
         if "savedAt" in body:
             assert body.pop("savedAt") > 0
-    elif case.startswith("spotify"):
-        assert status == 404 and body["error"] == "PROVIDER_REMOVED"
+    elif case.lstrip("+").startswith("spotify"):
+        assert status == 404 and body.get("ok") is False and body["error"] == "PROVIDER_REMOVED", (case, status)
     elif case in ("qishui/status", "qishui/login/status", "+qishui/logout"):
         # Desktop Passport replaces Electron's local OAuth files/configuration.
         for field in ("oauthMissing", "oauthConfigSource", "tokenFile", "qrSize"):
@@ -269,7 +270,21 @@ def check_methods(old, new):
     print("Alternate methods, anonymous writes and Cuefield feedback round-trip OK")
 
 
+def http_fixtures():
+    root = ROOT / "tests/fixtures"
+    samples = json.loads((root / "offline-contracts.json").read_text())["http"]
+    required = json.loads((root / "required-offline-cases.json").read_text())["http"]
+    keys = {json.dumps([s["case"], s.get("input", {})], sort_keys=True) for s in samples}
+    if not required or len(keys) != len(samples):
+        raise ValueError("Empty HTTP baseline or duplicate requests")
+    for key in required:
+        if json.dumps(key, sort_keys=True) not in keys:
+            raise ValueError(f"Missing required HTTP request for {key[0]}")
+    return samples
+
+
 def compare():
+    fixtures = http_fixtures()
     missing = [r for r in ROUTES - PORTS if not r.startswith('/api/spotify/')]
     assert not missing and '/api/spotify/{*rest}' in PORTS, missing
     print(len(ROUTES), "legacy HTTP paths including retired Spotify")
@@ -297,6 +312,14 @@ def compare():
                 raise AssertionError(failures)
             check_methods(old, new)
             subprocess.run(["node", str(ROOT / "scripts/check-cuefield-contract.js"), str(new)], check=True)
+            for sample in fixtures:
+                for host, port in (("node", old), ("rust", new)):
+                    actual = request(port, sample["case"], sample.get("input", {}))
+                    expected = (sample["status"], sample.get(host, sample["body"]))
+                    # Compare JSON types too (Python otherwise treats false and 0 as equal).
+                    if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
+                        raise AssertionError((sample["case"], host, actual, expected))
+            print(len(fixtures), "explicit offline responses verified on both hosts")
 
 
 if __name__ == "__main__":

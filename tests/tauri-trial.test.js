@@ -7,10 +7,10 @@ const path = require('node:path');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', 'src-tauri', file), 'utf8');
 const script = read('src/bridge.js');
-function bridge(invoke) {
-  const window = { __TAURI_INTERNALS__: { invoke }, addEventListener() {} };
+function bridge(invoke, events = {}, navigator = {}) {
+  const window = { __TAURI_INTERNALS__: { invoke }, addEventListener() {}, ...events };
   window.top = window;
-  vm.runInNewContext(script, { window, BroadcastChannel: class {} });
+  vm.runInNewContext(script, { window, navigator, BroadcastChannel: class {} });
   return window.desktopWindow;
 }
 
@@ -19,6 +19,18 @@ test('Tauri command permissions use generated slugs and isolate overlay', () => 
   const overlay = JSON.parse(read('capabilities/lyrics.json'));
   const commands = [...read('build.rs').matchAll(/"([a-z_]+)",/g)].map(match => match[1]);
   assert.ok(commands.length > 30);
+  const handlers = read('src/lib.rs').match(/tauri::generate_handler!\[([^\]]+)\]/)[1]
+    .split(',').map(s => s.trim().split('::').pop()).filter(Boolean);
+  assert.deepEqual(handlers.sort(), [...commands].sort());
+  const passport = JSON.parse(read('capabilities/passport.json'));
+  assert.deepEqual(passport.permissions, ['allow-passport-reply']);
+  assert.equal(passport.remote, undefined);
+  assert.deepEqual(main.windows, ['main']);
+  assert.deepEqual(overlay.windows, ['lyrics']);
+  for (const scope of [main, overlay]) assert.deepEqual(scope.remote.urls, ['http://127.0.0.1:*']);
+  const mainCommands = commands.filter(c => !['move_lyrics', 'lyrics_pointer_capture', 'passport_reply'].includes(c));
+  assert.deepEqual([...main.permissions].sort(),
+    ['core:default', ...mainCommands.map(c => 'allow-' + c.replaceAll('_', '-'))].sort());
   assert.deepEqual(overlay.permissions, ['allow-move-lyrics', 'allow-lyrics-pointer-capture']);
   for (const command of commands) {
     const permission = 'allow-' + command.replaceAll('_', '-');
@@ -466,4 +478,99 @@ test('inventory of original desktop functions and intentional native replacement
   assert.equal(api.nativeWallpaperGlass,true);
   assert.match(read('src/lib.rs'),/WindowEvent::DragDrop/);
   assert.doesNotMatch(read('src/bridge.js'),/getDisplayMedia/);
+});
+
+test('Tauri sync FX reports a pending write, failed writes do not survive restart', async () => {
+  const initial = { __MINERADIO_INITIAL_FX_AUTOSAVE__: { value: 1 } };
+  const calls = [];
+  const reject = async (cmd, { payload }) => {
+    calls.push([cmd, payload.value]);
+    throw new Error('write failed');
+  };
+  const api = bridge(reject, initial);
+  const queued = api.saveCurrentFxAutosaveSync({ value: 2 });
+  assert.deepEqual({ ...queued }, { pending: true });
+  assert.equal(api.readCurrentFxAutosaveSync().payload.value, 2);
+  await assert.rejects(api.saveCurrentFxAutosave({ value: 3 }), /write failed/);
+  assert.deepEqual(calls, [['fx_autosave_save', 2], ['fx_autosave_save', 3]]);
+  assert.equal(bridge(reject, initial).readCurrentFxAutosaveSync().payload.value, 1);
+});
+
+test('Tauri cancellation, camera release and status-only wallpaper update', async () => {
+  const calls = [];
+  let stopped = 0;
+  const api = bridge(async cmd => {
+    calls.push(cmd);
+    return { ok: false, cancelled: true };
+  }, {}, { mediaDevices: { async getUserMedia() {
+    return { getTracks: () => [1, 2].map(() => ({ stop() { stopped++; } })) };
+  } } });
+  assert.equal((await api.createBuiltInPlaylist('fixture')).cancelled, true);
+  assert.equal((await api.updateWallpaperMode({ enabled: true })).status.ok, false);
+  assert.deepEqual(calls, ['built_in_playlist_create', 'wallpaper_mode_status']);
+  assert.equal((await api.requestGestureCameraPermission()).granted, true);
+  assert.equal(stopped, 2);
+  const denied = bridge(async () => {}, {}, { mediaDevices: {
+    async getUserMedia() { throw new Error('denied'); }
+  } });
+  assert.equal((await denied.requestGestureCameraPermission()).granted, false);
+});
+
+function electronBridge(ipcRenderer) {
+  let api;
+  const contextBridge = { exposeInMainWorld(name, value) {
+    assert.equal(name, 'desktopWindow');
+    api = value;
+  } };
+  vm.runInNewContext(read('../desktop/preload.js'), {
+    require: () => ({ contextBridge, ipcRenderer }), window: { addEventListener() {} }
+  });
+  return api;
+}
+
+test('Electron forwards sync failures and delegates camera, playlist and wallpaper directly', async () => {
+  const calls = [];
+  const api = electronBridge({
+    sendSync(cmd, payload) {
+      return cmd === 'mineradio-current-fx-autosave-read-sync'
+        ? { payload: 1 } : { ok: false, cmd, payload };
+    },
+    async invoke(cmd, payload) {
+      calls.push([cmd, payload]);
+      if (cmd.endsWith('autosave-save')) throw new Error('disk full');
+      return { ok: false };
+    }
+  });
+  assert.deepEqual(api.saveCurrentFxAutosaveSync(2),
+    { ok: false, cmd: 'mineradio-current-fx-autosave-save-sync', payload: 2 });
+  assert.equal(api.readCurrentFxAutosaveSync().payload, 1);
+  await assert.rejects(api.saveCurrentFxAutosave(3), /disk full/);
+  await api.createBuiltInPlaylist('fixture');
+  await api.updateWallpaperMode({ enabled: true });
+  await api.requestGestureCameraPermission();
+  assert.deepEqual(calls, [
+    ['mineradio-current-fx-autosave-save', 3], ['mineradio-built-in-playlist-create', 'fixture'],
+    ['mineradio-wallpaper-update', { enabled: true }], ['mineradio-gesture-camera-request-permission', undefined]
+  ]);
+});
+
+test('both bridges remove only the subscribed update listener', () => {
+  const { EventEmitter } = require('node:events');
+  for (const tauri of [true, false]) {
+    const events = new EventEmitter();
+    const api = tauri ? bridge(async () => {}, {
+      addEventListener: events.on.bind(events), removeEventListener: events.off.bind(events)
+    }) : electronBridge(events);
+    const name = tauri ? 'mineradio:update-state' : 'mineradio-update-state';
+    const values = [];
+    const off = api.onUpdateState(v => values.push(v.id));
+    const other = api.onUpdateState(() => {});
+    events.emit(name, { detail: { id: 1 } }, { id: 1 });
+    off();
+    events.emit(name, { detail: { id: 2 } }, { id: 2 });
+    assert.deepEqual(values, [1]);
+    assert.equal(events.listenerCount(name), 1);
+    other();
+    assert.equal(events.listenerCount(name), 0);
+  }
 });

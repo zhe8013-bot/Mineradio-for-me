@@ -30,6 +30,7 @@ jobs:
       - name: Install 2.2.4 and test cancellation, side-by-side installation and launch
         shell: pwsh
         run: ./scripts/test-upgrade-assistant.ps1
+      - run: cargo run --locked -p mineradio-core-types --example check-release -- assistant release
       - uses: actions/upload-artifact@v4
         with:
           name: bridge

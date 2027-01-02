@@ -143,4 +143,225 @@ mod tests {
                 .is_err()
         );
     }
+
+    // The live handler loads remote metadata before parsing the query. Check its
+    // wiring as well as exercising the real number() and playlist_page() offline.
+    #[test]
+    fn playlist_page_handler_forwards_bounded_query() {
+        let handler = include_str!("playlist.rs")
+            .split_once("fn song_id(")
+            .unwrap()
+            .0;
+        let compact = |s: &str| s.split_whitespace().collect::<String>();
+        assert!(compact(handler).contains(&compact(
+            r#"
+            let offset = number(&q, "offset", 0) as usize;
+            let limit = number(&q, "limit", 0).min(1000) as usize;
+            playlist_page(id, &detail["playlist"], offset, limit,
+        "#
+        )));
+    }
+
+    async fn fixture_page(data: &Value, query: &Params) -> Result<Value, Failure> {
+        let offset = number(query, "offset", 0) as usize;
+        let limit = number(query, "limit", 0).min(1000) as usize;
+        let Json(page) = playlist_page("p", &data["playlist"], offset, limit, |ids| async move {
+            assert_eq!(ids, json!([{"id":2}]));
+            Ok(json!({"songs":[]}))
+        })
+        .await?;
+        Ok(page)
+    }
+
+    #[tokio::test]
+    async fn playlist_pages_follow_index_positions() {
+        let fixtures = crate::tests::offline_contracts();
+        for row in fixtures["pages"].as_array().unwrap() {
+            let q = serde_json::from_value(row["query"].clone()).unwrap();
+            let page = fixture_page(&fixtures, &q).await.unwrap();
+            let ids: Vec<_> = page["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| &t["id"])
+                .collect();
+            assert_eq!(json!(ids), row["rust"]["ids"]);
+            assert_eq!(page["playlist"]["trackCount"], row["rust"]["total"]);
+            for key in [
+                "total",
+                "offset",
+                "limit",
+                "nextOffset",
+                "hasMore",
+                "partial",
+            ] {
+                assert_eq!(page[key], row["rust"][key], "{key}: {row}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn playlist_page_defaults_each_query_parameter_independently() {
+        let data = json!({"playlist": {
+            "name": "Mix", "coverImgUrl": "cover.png",
+            "tracks": [{"id": 1}, {"id": 3}]
+        }});
+        let track = |id: u32| {
+            json!({
+                "provider": "netease", "source": "netease", "type": "song", "id": id,
+                "name": "", "artist": "", "artists": [], "artistId": null, "album": "",
+                "albumId": "", "cover": "", "duration": 0, "popularity": 0.0,
+                "searchRank": null, "fee": null
+            })
+        };
+        let playlist = json!({"id": "p", "name": "Mix", "cover": "cover.png", "trackCount": 2});
+        let whole = json!({
+            "playlist": playlist, "tracks": [track(1), track(3)], "total": 2,
+            "partial": false, "offset": 0, "limit": 2, "nextOffset": 2, "hasMore": false
+        });
+        let first = json!({
+            "playlist": playlist, "tracks": [track(1)], "total": 2,
+            "partial": true, "offset": 0, "limit": 1, "nextOffset": 1, "hasMore": true
+        });
+        let tail = json!({
+            "playlist": playlist, "tracks": [track(3)], "total": 2,
+            "partial": true, "offset": 1, "limit": 48, "nextOffset": 2, "hasMore": false
+        });
+        let overflow = format!("{}0", usize::MAX);
+        for raw in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("bad"),
+            Some("4294967296"),
+            Some(&overflow),
+        ] {
+            let mut query = HashMap::new();
+            if let Some(value) = raw {
+                query.insert("offset".into(), value.to_owned());
+                query.insert("limit".into(), value.to_owned());
+            }
+            assert_eq!(
+                fixture_page(&data, &query).await.unwrap(),
+                whole,
+                "{query:?}"
+            );
+            for (key, expected) in [("limit", &first), ("offset", &tail)] {
+                let mut mixed = query.clone();
+                mixed.insert(key.into(), "1".into());
+                assert_eq!(
+                    &fixture_page(&data, &mixed).await.unwrap(),
+                    expected,
+                    "{mixed:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn playlist_page_bounds_preserve_the_requested_offset_and_actual_slice() {
+        let tracks: Vec<_> = (1..=1002).map(|id| json!({"id": id})).collect();
+        let data = json!({"playlist": {"tracks": tracks}});
+        // The 1000-track cap applies only to an explicit limit.
+        let whole = fixture_page(&data, &HashMap::new()).await.unwrap();
+        assert_eq!(whole["partial"], false);
+        assert_eq!(whole["limit"], 1002);
+        assert_eq!(whole["tracks"].as_array().unwrap().len(), 1002);
+        assert_eq!(whole["nextOffset"], 1002);
+        assert_eq!(whole["hasMore"], false);
+
+        for (offset, limit, expected_limit, next, more) in [
+            (1, None, 48, 49, true),
+            (0, Some("1000"), 1000, 1000, true),
+            (1, Some("1001"), 1000, 1001, true),
+            (1001, Some("2"), 2, 1002, false),
+            (1003, Some("1"), 1, 1003, false),
+            (u32::MAX as usize, Some("2"), 2, u32::MAX as usize, false),
+        ] {
+            let mut query = HashMap::from([("offset".into(), offset.to_string())]);
+            if let Some(value) = limit {
+                query.insert("limit".into(), value.to_owned());
+            }
+            let page = fixture_page(&data, &query).await.unwrap();
+            let ids: Vec<_> = page["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| &t["id"])
+                .collect();
+            assert_eq!(
+                json!(ids),
+                json!((offset..next).map(|i| i + 1).collect::<Vec<_>>()),
+                "{query:?}"
+            );
+            assert_eq!(page["total"], 1002);
+            assert_eq!(page["playlist"]["trackCount"], 1002);
+            assert_eq!(page["partial"], true);
+            assert_eq!(page["offset"], offset);
+            assert_eq!(page["limit"], expected_limit);
+            assert_eq!(page["nextOffset"], next);
+            assert_eq!(page["hasMore"], more);
+        }
+    }
+
+    #[tokio::test]
+    async fn playlist_page_without_track_details_has_empty_defaults() {
+        let empty = json!({
+            "playlist": {"id": "p", "name": "", "cover": "", "trackCount": 0},
+            "tracks": [], "total": 0, "partial": false, "offset": 0,
+            "limit": 0, "nextOffset": 0, "hasMore": false
+        });
+        for data in [
+            json!({"playlist": {}}),
+            json!({"playlist": {"tracks": null, "name": null, "coverImgUrl": null}}),
+            json!({"playlist": {"tracks": []}}),
+        ] {
+            assert_eq!(
+                fixture_page(&data, &HashMap::new()).await.unwrap(),
+                empty,
+                "{data}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn playlist_page_distinguishes_missing_incomplete_and_unavailable_lists() {
+        for data in [
+            json!({}),
+            json!({"playlist":{"trackCount":2,"tracks":[{"id":1}]}}),
+        ] {
+            assert!(matches!(
+                fixture_page(&data, &Params::new()).await,
+                Err(Failure::Code(
+                    StatusCode::BAD_GATEWAY,
+                    "PROVIDER_UNAVAILABLE"
+                ))
+            ));
+        }
+        let data = json!({"playlist":{"trackIds":[2]}});
+        assert_eq!(
+            fixture_page(&data, &Params::new()).await.unwrap(),
+            json!({
+                "playlist":{"id":"p","name":"","cover":"","trackCount":1},
+                "tracks":[], "total":1, "partial":false, "offset":0,
+                "limit":1, "nextOffset":1, "hasMore":false
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn playlist_page_internal_offset_saturates_beyond_query_range() {
+        let pl = json!({"tracks":[{"id":1}]});
+        let Json(page) = playlist_page("p", &pl, usize::MAX, 2, |_| async { Err(UPSTREAM) })
+            .await
+            .unwrap();
+        assert_eq!(page["tracks"], json!([]));
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["offset"], usize::MAX);
+        assert_eq!(page["limit"], 2);
+        assert_eq!(page["nextOffset"], usize::MAX);
+        assert_eq!(page["hasMore"], false);
+        assert_eq!(page["partial"], true);
+    }
 }

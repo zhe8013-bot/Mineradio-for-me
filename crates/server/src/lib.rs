@@ -918,6 +918,96 @@ mod tests {
     use std::fs;
     use tower::ServiceExt;
 
+    pub(super) fn offline_contracts() -> Value {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/offline-contracts.json"
+        ))
+        .unwrap();
+        let required: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/required-offline-cases.json"
+        ))
+        .unwrap();
+        for group in ["providers", "pages"] {
+            let mut seen = std::collections::HashSet::new();
+            for row in fixtures[group].as_array().unwrap() {
+                let key = if group == "providers" {
+                    assert!(row.get("core").is_some(), "{row}");
+                    row["input"].clone()
+                } else {
+                    json!([row["query"]["offset"], row["query"]["limit"]])
+                };
+                assert!(seen.insert(key), "duplicate {group}: {row}");
+            }
+            let keys = required[group].as_array().unwrap();
+            assert!(!keys.is_empty());
+            for key in keys {
+                assert!(seen.contains(key), "missing {group}: {key}");
+            }
+        }
+        fixtures
+    }
+
+    #[test]
+    fn provider_aliases_are_entry_specific() {
+        for row in offline_contracts()["providers"].as_array().unwrap() {
+            let provider = mineradio_core_types::ProviderId::parse(row["input"].as_str().unwrap());
+            assert_eq!(json!(provider.map(|p| p.as_str())), row["core"], "{row}");
+        }
+    }
+
+    #[tokio::test]
+    async fn playlist_page_errors_keep_status_and_body_offline() {
+        // Fail before any network I/O, including when the host has a proxy configured.
+        struct Offline;
+        impl reqwest::dns::Resolve for Offline {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                Box::pin(async { Err("offline fixture".into()) })
+            }
+        }
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(Offline))
+            .build()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("mineradio-page-{}", rand::random::<u64>()));
+        let mut state = ServerState::from_paths(
+            AppPaths::from_user_data_dir(&dir),
+            dir.clone(),
+            dir.join("icon.ico"),
+            "fixture",
+        );
+        Arc::get_mut(&mut state).unwrap().netease =
+            NeteaseProvider::new(HttpRuntime { client }, dir.join(".cookie"));
+        let app = build_router(state);
+        for (query, status, expected) in [
+            (
+                "id=%20%09",
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Missing playlist id","tracks":[]}),
+            ),
+            (
+                "id=fixture&offset=bad&limit=-1",
+                StatusCode::BAD_GATEWAY,
+                json!({"ok":false,"success":false,"error":"PROVIDER_UNAVAILABLE"}),
+            ),
+        ] {
+            let req = Request::builder()
+                .uri(format!("/api/playlist/tracks?{query}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), status, "{query}");
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                expected,
+                "{query}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn api_contract_matches_electron_server() {
         let dir = std::env::temp_dir().join(format!("mineradio-srv-{}", std::process::id()));

@@ -15,3 +15,7 @@ serde_yaml.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 url.workspace = true
+
+[[example]]
+name = "check-release"
+test = true

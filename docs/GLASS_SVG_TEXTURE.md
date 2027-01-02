@@ -16,7 +16,7 @@
 
 ## Core CSS Variables
 
-位置：`public/index.html` 顶部 `:root`。
+位置见 [index.css](../public/css/index.css) 中定义 `--saved-panel-glass-bg` 的 `:root`。
 
 ```css
 :root{
@@ -36,7 +36,7 @@
 
 ## Bottom Bar Baseline
 
-位置：`public/index.html` 的 `#bottom-bar`。
+控件位于 [index.html](../public/index.html)，样式见 [index.css](../public/css/index.css) 的 `#bottom-bar`。
 
 ```css
 #bottom-bar{
@@ -71,11 +71,11 @@ html.control-glass-svg-ok #bottom-bar{
 - 最后 `feGaussianBlur stdDeviation="0.5"`。
 
 不要把 RGB 偏移改成正向、不要删三通道色差、不要把 `stdDeviation` 拉大。
-色差滑块的当前语义：`30` 为最低可见通道分离，默认值 `90` 保持共同中心 `-90` 并增加适中 RGB 边缘分离，最大值 `140` 只扩大三通道相对距离，不移动整块玻璃。
+色差滑块首启值为 `50`，范围为 `30–140`。滑块只改变 RGB 通道间距，共同中心固定在 `-90`。见[首启与滤镜回归测试](../tests/ui-default-theme-shelf-layer.test.js)。
 
 ## Displacement Map Generator
 
-位置：`public/index.html` 的 `generateControlGlassDisplacementMap(width, height, radius)`。
+位置见 [15-control-glass-animations.js](../public/js/modules/05-playback/15-control-glass-animations.js) 中的 `generateControlGlassDisplacementMap(width, height, radius)`。
 
 核心参数：
 

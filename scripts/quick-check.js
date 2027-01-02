@@ -1175,6 +1175,13 @@ function checkLyricBackfaceMaterialGuard() {
 
 function checkLyricScrollPerformanceGuard() {
   logStep('Lyric scroll performance guard');
+  const visualDir = path.join(appRoot, 'public', 'js', 'modules', '02-visual');
+  for (const file of walk(visualDir)) {
+    if (!/lyric.*\.js$/i.test(path.basename(file))) continue;
+    if (/\bnew\s+THREE\s*\.\s*Scene\s*\(/.test(fs.readFileSync(file, 'utf8'))) {
+      fail(rel(file) + ': lyric layers must reuse the existing stage scene');
+    }
+  }
   const rowText = fs.readFileSync(path.join(appRoot, 'public', 'js', 'modules', '02-visual', '12-lyrics-row-layers.js'), 'utf8');
   const displayModeText = fs.readFileSync(path.join(appRoot, 'public', 'js', 'modules', '02-visual', '08-lyrics-display-modes.js'), 'utf8');
   const paletteText = fs.readFileSync(path.join(appRoot, 'public', 'js', 'modules', '02-visual', '07-lyrics-palette-text-utils.js'), 'utf8');
@@ -5652,83 +5659,125 @@ function checkFirstLaunchDefaultsAndSplashGuard() {
   console.log(`[OK] ${keys.length} captured defaults match; splash motion is 5.2s/4.2s while entry stays ready at 1.5s/0.65s; archive actions stay in one row.`);
 }
 
-async function main() {
-  console.log(`App root: ${appRoot}`);
-  runNodeSyntaxCheck(jsCheckFiles());
-  runPlaybackAudioGraphRegressionCheck();
-  runPlaybackSourceFallbackTransactionCheck();
-  runPlaybackSingleRepeatLoopRegressionCheck();
-  runLocalMusicLibraryRegressionCheck();
-  runBuiltInPlaylistRegressionCheck();
-  runWallpaperEngineIdleDisposeRegressionCheck();
-  runWallpaperEngineMinimizeResidentRegressionCheck();
-  runWallpaperEngineRenderVisibilityRegressionCheck();
-  runWallpaperEngineWin10YellowBorderRegressionCheck();
-  for (const file of ['wallpaper-scene-resources.test.js', 'wallpaper-scene-lifecycle.test.js', 'wallpaper-scene-host.test.js', 'wallpaper-scene-vendor.test.js', 'wallpaper-scene-acceptance.test.js']) {
-    const result = spawnSync(process.execPath, [path.join(appRoot, 'tests', file)], { cwd: appRoot, encoding: 'utf8' });
-    if (result.status !== 0) fail(`${file}: ${result.stderr || result.stdout}`);
-    process.stdout.write(result.stdout || '');
+function sceneTest(file) {
+  return {
+    name: file,
+    run() {
+      const result = spawnSync(process.execPath, [path.join(appRoot, 'tests', file)], { cwd: appRoot, encoding: 'utf8' });
+      if (result.status !== 0) fail(`${file}: ${result.stderr || result.stdout}`);
+      process.stdout.write(result.stdout || '');
+    }
+  };
+}
+
+const checks = [
+  { name: 'runNodeSyntaxCheck', run: () => runNodeSyntaxCheck(jsCheckFiles()) },
+  runPlaybackAudioGraphRegressionCheck,
+  runPlaybackSourceFallbackTransactionCheck,
+  runPlaybackSingleRepeatLoopRegressionCheck,
+  runLocalMusicLibraryRegressionCheck,
+  runBuiltInPlaylistRegressionCheck,
+  runWallpaperEngineIdleDisposeRegressionCheck,
+  runWallpaperEngineMinimizeResidentRegressionCheck,
+  runWallpaperEngineRenderVisibilityRegressionCheck,
+  runWallpaperEngineWin10YellowBorderRegressionCheck,
+  sceneTest('wallpaper-scene-resources.test.js'),
+  sceneTest('wallpaper-scene-lifecycle.test.js'),
+  sceneTest('wallpaper-scene-host.test.js'),
+  sceneTest('wallpaper-scene-vendor.test.js'),
+  sceneTest('wallpaper-scene-acceptance.test.js'),
+  runGestureCameraPermissionRegressionCheck,
+  runGesturePlayerActionsRegressionCheck,
+  runGestureRuntimeLifecycleRegressionCheck,
+  runCuratedVisualPresetsRegressionCheck,
+  runVisualClarityAndPortraitFullscreenRegressionCheck,
+  runQQVipEntitlementRegressionCheck,
+  runLoginEasterEggGateRegressionCheck,
+  runQishuiProviderDistributionRegressionCheck,
+  runProviderRemovalDiyCinemaRegressionCheck,
+  runVisualPerformanceControlsRegressionCheck,
+  runPlatformAccountSyncGuardCheck,
+  runHomeDailyRecommendationRegressionCheck,
+  parseCombinedIndexModules,
+  scanForbiddenMarkers,
+  checkMainWindowChrome,
+  checkBackgroundTransparencyControlsGuard,
+  checkWallpaperEngineImportGuard,
+  checkDesktopWallpaperModeGuard,
+  checkDesktopWindowAdaptationGuard,
+  checkLyricLayoutRangeGuard,
+  checkPointerLockPermission,
+  checkProgressSeekDragGuard,
+  checkLyricBackfaceMaterialGuard,
+  checkLyricScrollPerformanceGuard,
+  checkPersistentCacheStorageGuard,
+  checkExternalUpdatePageBridgeGuard,
+  checkLyricTranslationCompletenessGuard,
+  checkLyricVerticalFloatToggleGuard,
+  checkQishuiProviderGuard,
+  checkSpotifyRemovalGuard,
+  checkPlaybackControlBadgesGuard,
+  checkProviderFallbackTerminalStateGuard,
+  checkSearchGlassEntranceGuard,
+  checkProviderEntitlementBoundaryGuard,
+  checkQQVipStatusSyncGuard,
+  checkProviderAuthCookiePathGuard,
+  checkPlaybackResumeRecoveryGuard,
+  checkAudioOutputWorkflowPanelGuard,
+  checkVolumeWheelStepGuard,
+  checkNonCurrentAudioPrefetchGuard,
+  checkCuefieldAutoMixGuard,
+  checkAlbumDetailGaplessGuard,
+  checkInternalBetaPackagingGuard,
+  checkSonicTopographyPresetGuard,
+  checkLongPressReorderGuard,
+  checkPlaylistPanelTriggerGuard,
+  checkShuffleQueueOrderGuard,
+  checkLargePlaylistVirtualizationGuard,
+  checkFirstLaunchDefaultsAndSplashGuard,
+  checkFxConsoleWorkspaceGuard,
+].map(check => typeof check === 'function' ? { name: check.name, run: check } : check);
+
+async function runChecks(selected) {
+  const failures = [];
+  for (const { name, run } of selected) {
+    try {
+      await run();
+    } catch (error) {
+      failures.push(name + ': ' + (error.message || error));
+    }
   }
-  runGestureCameraPermissionRegressionCheck();
-  runGesturePlayerActionsRegressionCheck();
-  runGestureRuntimeLifecycleRegressionCheck();
-  runCuratedVisualPresetsRegressionCheck();
-  runVisualClarityAndPortraitFullscreenRegressionCheck();
-  runQQVipEntitlementRegressionCheck();
-  runLoginEasterEggGateRegressionCheck();
-  runQishuiProviderDistributionRegressionCheck();
-  runProviderRemovalDiyCinemaRegressionCheck();
-  runVisualPerformanceControlsRegressionCheck();
-  runPlatformAccountSyncGuardCheck();
-  runHomeDailyRecommendationRegressionCheck();
-  parseCombinedIndexModules();
-  scanForbiddenMarkers();
-  checkMainWindowChrome();
-  checkBackgroundTransparencyControlsGuard();
-  checkWallpaperEngineImportGuard();
-  checkDesktopWallpaperModeGuard();
-  checkDesktopWindowAdaptationGuard();
-  checkLyricLayoutRangeGuard();
-  checkPointerLockPermission();
-  checkProgressSeekDragGuard();
-  checkLyricBackfaceMaterialGuard();
-  checkLyricScrollPerformanceGuard();
-  checkPersistentCacheStorageGuard();
-  checkExternalUpdatePageBridgeGuard();
-  checkLyricTranslationCompletenessGuard();
-  checkLyricVerticalFloatToggleGuard();
-  checkQishuiProviderGuard();
-  checkSpotifyRemovalGuard();
-  checkPlaybackControlBadgesGuard();
-  await checkProviderFallbackTerminalStateGuard();
-  checkSearchGlassEntranceGuard();
-  checkProviderEntitlementBoundaryGuard();
-  checkQQVipStatusSyncGuard();
-  await checkProviderAuthCookiePathGuard();
-  checkPlaybackResumeRecoveryGuard();
-  checkAudioOutputWorkflowPanelGuard();
-  checkVolumeWheelStepGuard();
-  checkNonCurrentAudioPrefetchGuard();
-  checkCuefieldAutoMixGuard();
-  checkAlbumDetailGaplessGuard();
-  checkInternalBetaPackagingGuard();
-  checkSonicTopographyPresetGuard();
-  checkLongPressReorderGuard();
-  checkPlaylistPanelTriggerGuard();
-  checkShuffleQueueOrderGuard();
-  await checkLargePlaylistVirtualizationGuard();
-  checkFirstLaunchDefaultsAndSplashGuard();
-  checkFxConsoleWorkspaceGuard();
+  if (failures.length) fail(failures.join('\n'));
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--list') || args.includes('--only')) {
+    if (args.length === 1 && args[0] === '--list') {
+      console.log(checks.map(check => check.name).join('\n'));
+      return;
+    }
+    const check = checks.find(item => item.name === args[1]);
+    if (args.length !== 2 || args[0] !== '--only' || !check || runElectron) {
+      fail('Use --list or --only <exact check name> without other flags.');
+    }
+    await check.run();
+    console.log('[PASS] ' + check.name);
+    return;
+  }
+  console.log(`App root: ${appRoot}`);
+  await runChecks(checks);
   if (runElectron) {
     runElectronRuntimeCheck();
     runMainStartupRecoveryCheck();
   }
   else console.log('\n== Electron runtime smoke check ==\n[SKIP] Fast/static mode. Use quick-check.bat full to enable it.');
+  console.log('\nAll checks passed.');
 }
 
-main().then(function () {
-  console.log('\nAll checks passed.');
-}).catch(function (error) {
+module.exports = { checks, runChecks };
+
+if (require.main === module) main().catch(function (error) {
   console.error(`\n[FAIL] ${error.message || error}`);
   process.exit(1);
 });

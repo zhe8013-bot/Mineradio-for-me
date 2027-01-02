@@ -21,6 +21,8 @@ Electron 2.2.3 和 2.2.4 用户可通过升级助手 2.2.8 并行安装 Alpha.11
 
 ---
 
+> 以下为历史发布记录。各节的 Latest、仓库简介和下载信息均以当次发布为准。
+
 # Mineradio [Rust Alpha.10 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.10) 与 [升级助手 2.2.7](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.7)
 
 修复透明背景下启动时出现 Windows 标题栏、两套窗口按钮和亮边的问题。主窗口在首次显示前就启用无边框处理，保留拖动缩放和窗口圆角。

@@ -27,18 +27,23 @@ jobs:
       - run: cargo build --locked --release -p mineradio-desktop -p mineradio-win-native --features tauri-desktop
       - run: rustc --edition 2024 scripts/stage-rust-trial.rs -o stage.exe
       - run: .\stage.exe Mineradio-Rust-Trial target/release
-      - name: Build, install, launch and uninstall the preview
-        shell: pwsh
-        run: ./scripts/package-windows-trial.ps1
-      - name: Inspect the visible startup frame, activation and fullscreen restores
-        run: ./scripts/frame-test/check.ps1
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+      - run: node scripts/check-private-paths.js --unpacked Mineradio-Rust-Trial
+      - run: cargo run --locked -p mineradio-core-types --example check-release -- stage Mineradio-Rust-Trial
+      - name: Build, install, launch and uninstall the preview
+        shell: pwsh
+        run: ./scripts/package-windows-trial.ps1
+      - run: cargo run --locked -p mineradio-core-types --example check-release -- rust release
+      - name: Inspect the visible startup frame, activation and fullscreen restores
+        run: ./scripts/frame-test/check.ps1
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node node_modules/electron/install.js
       - name: Verify real Electron storage in WebView2 with synthetic data
         run: ./scripts/migration-test/check.ps1
+      - name: Recheck release contents immediately before upload
+        run: cargo run --locked -p mineradio-core-types --example check-release -- rust release
       - uses: actions/upload-artifact@v4
         with:
           name: Mineradio-Rust-Trial-win-x64

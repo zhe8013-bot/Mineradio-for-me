@@ -17,7 +17,7 @@
 
     python3 scripts/check-desktop-settings.py --inventory /tmp/mineradio-settings.md
 
-### 本次复查范围
+### Alpha.11 设置复查基线
 
 Linux 下通过 281 项 JavaScript 测试和 73 项 Rust 测试。页面复查使用 Chromium。
 
@@ -44,7 +44,7 @@ Alpha.9 增加了旧版个人数据的本机导入，见 [导入说明](./RUST_W
 
 **尚未达到全功能等效的验收条件。** 已查到并修正多项用户可见差异。自动化测试不能证明真实 Windows 桌面、外部平台及 Wallpaper Engine 与旧版表现一致。此构建不要求用户逐轮试用。
 
-## 可重复的检查
+## Alpha.8 的检查结果
 
 | 检查 | 结果 | 能说明什么 |
 | --- | --- | --- |
@@ -74,13 +74,12 @@ Alpha.9 增加了旧版个人数据的本机导入，见 [导入说明](./RUST_W
 | 系统内存 | 前台跳过、后台延时、清理掩码和部分失败结果有检查 | 当前应用压缩仅处理 Rust 主进程。原版还覆盖 Electron 子进程。未执行实际系统清理、提权或 UAC |
 | 播放、显示及其他 | 复用前端，补上 WebGL 诊断信息 | GPU 属性与 Electron 不完全相同。音质、平台试听权限、音频设备、桌面歌词、图标交互、全局快捷键、摄像头和更新安装尚无真机全流程证据 |
 
-## 复查入口
+## 当前复查入口
 
 在仓库根目录执行。Node.js 和旧项目依赖只用于开发对照。HTTP 对照脚本在 Linux 运行，两个后端各自使用临时目录。没有接入账号，也没有更改桌面环境或清理系统内存。
 
-    cargo test --workspace --locked
-    cargo build --locked -p mineradio-server
-    python3 scripts/check-rust-parity.py
-    node --test tests/*.test.js
+安装与命令见 [README 的本地验证](../README.md#本地验证)。上方各节的数字按对应版本记录。当前服务对照在 Alpha.11 的 97 组基础上增加 Spotify 退出的 POST 请求，另用[离线样例](../tests/fixtures/offline-contracts.json)逐端核对状态码和完整 JSON。
+
+Spotify 已退役。当前快检调用 `checkSpotifyRemovalGuard`，旧的 `checkSpotifyProviderGuard` 未接入。界面约束见 [移除回归测试](../tests/provider-removal-diy-cinema-preload.test.js)，[服务对照](../scripts/check-rust-parity.py) 验证根路径、状态查询和退出请求均返回 404 与 `PROVIDER_REMOVED`。
 
 窗口基准数据在 tests/window-placements.json。JavaScript 测试执行旧版函数核对基准，Rust 测试读取同一份数据核对新计算结果。在 Windows 执行 cargo test --locked -p mineradio-win-native 可额外覆盖 USER32 窗口样式和停放逻辑。该用例使用进程自己的隐藏测试窗口，无法代替真实 Wallpaper Engine。

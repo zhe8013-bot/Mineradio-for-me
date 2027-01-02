@@ -12,7 +12,7 @@
 - 层级不能因此回退：常驻未命中时 shelf group/card 仍保持在歌词后层，避免长期遮挡歌词；只有鼠标真实命中/选中卡片后，通过 `selected` / `floatMix` 浮起动画把卡片抬到歌词前景。
 - 常驻侧栏中，已选卡片只在光标仍处于活动显示状态时允许升到歌词前方；光标自动隐藏后应让 `floatMix` 有界退场并回到后层，不能让一次旧悬停永久压住歌词。
 - 多行歌词不能只提升行 Mesh 或最外层 `stageLyrics.group`；`rowLayerGroup`、`contextGroup`、`readabilityGroup` 必须同步当前 `renderBase`，防止 Three.js 嵌套 Group 重写透明排序层级。
-- 相关位置：`public/index.html` 的 `makeShelfManager().placeCard()`，关注 `passiveAlways`、`floatMix`、`card.mesh.renderOrder`、`group.renderOrder` 和 `shelfVisibility`。
+- [卡片布局](../public/js/modules/04-shelf/01-manager-core.js)在 `makeShelfManager` 内的 `placeCard`。关注 `passiveAlways`、`floatMix`、`card.mesh.renderOrder`、`group.renderOrder` 和 `shelfVisibility`。
 - 禁止回退：不要为了让常驻卡片更清楚而把整组歌单架永久放到歌词上层；不要再把常驻默认卡片透明度压回 0.5 左右导致看起来像没有右键展开质感。
 
 ## 2026-06-24 自动隐藏触发区边界
@@ -48,10 +48,10 @@
 
 ## 关键实现位置
 
-- 主文件：`public/index.html`
+- [控制台结构](../public/index.html)和[首启默认值](../public/js/modules/00-state/04-fx-defaults.js)分别维护。
 - 控制台 UI：`#shelf-seg`、`#shelf-camera-seg`、`#shelf-presence-seg`、`#shelf-accent-picker`、`#fx-shelfsize`、`#fx-shelfx`、`#fx-shelfy`、`#fx-shelfz`、`#fx-shelfangle`、`#fx-shelfopacity`、`#fx-shelfbgalpha`
 - 默认状态：`fxDefaults.shelf`、`shelfCameraMode`、`shelfPresence`、`shelfSize`、`shelfOffsetX`、`shelfOffsetY`、`shelfOffsetZ`、`shelfAngleY`、`shelfOpacity`、`shelfBgOpacity`、`shelfAccentColor`
-- 调参入口：`shelfLayoutProfile()`、`makeShelfManager()`、`makeContentListManager()`、`setFocusZone()`
+- 调参入口见 [布局](../public/js/modules/04-shelf/00-layout-hover.js)、[卡片](../public/js/modules/04-shelf/01-manager-core.js)、[详情](../public/js/modules/04-shelf/03-content-list-manager.js)和[镜头](../public/js/modules/01-scene/03-focus-cinema-camera.js)。
 
 ## 手感边界
 
@@ -73,7 +73,7 @@
 - 常驻或详情页打开时，歌词需要主动避让，减少遮挡歌单架操作；但常驻未选中卡片不能长期压住歌词。
 - 歌单详情页层级必须高于歌单卡片，打开后盖在卡片最上层，便于选择歌曲。
 - 歌单详情页需要保持选中行居中和完整页面显示；普通非骷髅布局不要再回到过右、偏下、右侧被裁切的详情页位置。
-- 歌单详情页打开时要和封面粒子/画布绑定旋转与轻微移动，不能像相机贴片一样硬跟随镜头；中心高亮行应尽量和歌词保持同一水平线，面板不能显小、偏下。
+- 静态或固定镜头下，普通歌单详情页要跟随封面粒子和画布轻微旋转、移动。动态镜头和骷髅预设沿用各自构图。中心高亮行应尽量和歌词保持同一水平线，面板不能显小、偏下。
 - 歌词与封面粒子画布的绑定必须使用同一个世界位置和世界四元数基准；不要再用相机坐标轴叠加封面欧拉角，否则左上方俯视/大角度旋转时会出现歌词偏轴、倾斜过度、像绕另一个轴运动的 bug。
 - 歌单详情页打开时歌词必须主动让出可读性：降低歌词 renderOrder/亮度/辉光/可读性层，详情页中心高亮行不能被歌词横穿遮挡，尤其固定/静态状态下。
 - 安魂/骷髅预设打开 3D 歌单架时，应保持左侧大骷髅近景、右侧偏中歌单架构图。

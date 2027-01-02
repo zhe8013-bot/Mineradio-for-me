@@ -384,29 +384,31 @@ async function main() {
   stalledLayeringChild.emit('exit', 0, null);
   stalledLayeringRuntime.active = null;
 
-  const spacedControlCalls = [];
-  const spacedControlRuntime = new WallpaperEngineRuntime({
-    platform: 'win32',
-    useDesktopShellBroker: false,
-    controlExecFile: makeTransientControlRecorder(spacedControlCalls),
-  });
-  const spacedControlDir = path.join(temp, 'Program Files', 'Wallpaper Engine');
-  await spacedControlRuntime._runTransientControl(path.join(spacedControlDir, 'wallpaper64.exe'), [
-    '-control',
-    'applyProperties',
-    '-properties',
-    'RAW~({"volume":0})~END',
-    '-location',
-    'Mineradio Wallpaper spaced-path-test',
-  ]);
-  assert.strictEqual(spacedControlCalls.length, 1);
-  assert.strictEqual(spacedControlCalls[0].file, 'wallpaper64.exe');
-  assert.strictEqual(spacedControlCalls[0].options.cwd, spacedControlDir);
-  assert(spacedControlCalls[0].args.includes('RAW~({"volume":0})~END'));
-  assert(spacedControlCalls[0].args.includes('"Mineradio Wallpaper spaced-path-test"'));
-  assert.strictEqual(spacedControlCalls[0].options.shell, false);
-  assert.strictEqual(spacedControlCalls[0].options.windowsVerbatimArguments, true);
-  await spacedControlRuntime.dispose();
+  for (const [paths, root] of [[path, temp], [path.win32, 'C:\\']]) {
+    const spacedControlCalls = [];
+    const spacedControlRuntime = new WallpaperEngineRuntime({
+      platform: 'win32',
+      useDesktopShellBroker: false,
+      controlExecFile: makeTransientControlRecorder(spacedControlCalls),
+    });
+    const spacedControlDir = paths.join(root, 'Program Files', 'Wallpaper Engine');
+    await spacedControlRuntime._runTransientControl(paths.join(spacedControlDir, 'wallpaper64.exe'), [
+      '-control',
+      'applyProperties',
+      '-properties',
+      'RAW~({"volume":0})~END',
+      '-location',
+      'Mineradio Wallpaper spaced-path-test',
+    ]);
+    assert.strictEqual(spacedControlCalls.length, 1);
+    assert.strictEqual(spacedControlCalls[0].file, 'wallpaper64.exe');
+    assert.strictEqual(spacedControlCalls[0].options.cwd, spacedControlDir);
+    assert(spacedControlCalls[0].args.includes('RAW~({"volume":0})~END'));
+    assert(spacedControlCalls[0].args.includes('"Mineradio Wallpaper spaced-path-test"'));
+    assert.strictEqual(spacedControlCalls[0].options.shell, false);
+    assert.strictEqual(spacedControlCalls[0].options.windowsVerbatimArguments, true);
+    await spacedControlRuntime.dispose();
+  }
 
   try {
     const normalized = safeRuntimeOptions({ width: 99999, height: 1, fps: 999, x: -25000, y: 25000 });

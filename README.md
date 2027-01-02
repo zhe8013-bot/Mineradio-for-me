@@ -94,22 +94,63 @@ Mineradio 由个人独立维护，与各音乐平台无官方隶属关系。平�
 
 两个桌面版本共用 [public](./public) 下的网页界面和 WebGL 视觉效果。Rust 预览版使用 [Tauri](./src-tauri) 管理窗口和桌面交互，通过 WebView2 显示界面。[Rust 工作区](./crates) 分别处理本地服务、音频与节奏分析、平台接入和 Windows 原生功能。Electron 版由 [desktop/main.js](./desktop/main.js) 启动 [server.js](./server.js) 提供的本地服务。
 
-在仓库根目录运行以下命令。开发 Rust 桌面版需要 Rust 稳定工具链、Windows C++ 构建工具和 WebView2。Windows 打包步骤见 [GitHub Actions 工作流](./.github/workflows/rust-windows-trial.yml)。
+### 本地验证
+
+在 Git 工作区根目录使用 Node.js 22 最新补丁版或更新的 LTS 版本。干净安装后显式准备 Electron，避免测试首次加载时才下载。
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+node node_modules/electron/install.js
+npm test
+```
+
+`npm test` 运行全部 `tests/*.test.js`，包括共享脚本的加载、打包清单和语法检查。Linux 和 Windows 均可运行 `npm run quick-check`，检查窗口、壁纸和开场等约束。Windows 桌面冒烟使用 `npm run quick-check -- --electron`。
+
+排查单项时，用 `npm run quick-check -- --list` 列出名称，再运行例如 `npm run quick-check -- --only checkLargePlaylistVirtualizationGuard`。默认入口仍执行整组，汇总失败后返回非零状态。
+
+Rust 使用 stable 工具链。最后两步在 Linux 上用 Python 3 和上面安装的 Node 依赖对照两个本地服务。
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --locked
+cargo clippy --workspace --all-targets --locked
+cargo test --workspace --locked
+cargo build --locked -p mineradio-server
+python3 scripts/check-rust-parity.py
+```
+
+[源码验证](./.github/workflows/verify.yml) 在推送到 main 或手动触发时运行。Windows 桌面构建、安装和迁移由[独立工作流](./.github/workflows/rust-windows-trial.yml)验证。
+
+### 离线检查发布材料
+
+`node scripts/check-private-paths.js` 核对忽略规则与 Git 索引，追加 `--unpacked 目录` 可单独检查解包路径。检查只看名称，私人内容仍需人工识别。
+
+运行 `cargo run --locked -p mineradio-core-types --example check-release -- published` 核对当前版本和仓内发布信息。按阶段替换最后的参数，检查只读本地文件。
+
+| 参数 | 核对范围 |
+| --- | --- |
+| `stage 暂存目录` | Rust 组包副本的三个前端版本标记 |
+| `rust 产物目录` 或 `assistant 产物目录` | 独立构建的安装包、清单、校验表和适用的 ZIP，允许公开说明仍指向上一次发布 |
+| `published Rust产物目录 助手产物目录` | 两组附件与当前 RELEASE 表格和两份公开清单的大小、链接和摘要 |
+
+两个产物目录分别保留原始 `SHA256SUMS.txt`。离线验证不读写 GitHub，公开页面及实际下载仍需发布后复核。
+
+### Windows 开发与打包
+
+Rust 桌面版还需要 Windows C++ 构建工具和 WebView2。
 
 ```powershell
-cargo test --workspace --locked
 cargo run --locked -p mineradio-desktop --features tauri-desktop
 ```
 
-开发 Electron 版需要 Node.js 和 npm。Windows 安装包默认输出到 `dist/`。
+Electron 版使用上面安装的依赖。Windows 安装包默认输出到 `dist/`。
 
 ```powershell
-npm ci
 npm start
 npm run build:win
 ```
 
-开发时可用 `MINERADIO_UPDATE_MANIFEST` 为 Electron 指定本地更新清单或 HTTP 地址，详见[应用内更新说明](./docs/IN_APP_UPDATE_2.2.3.md)。
+开发时可用 `MINERADIO_UPDATE_MANIFEST` 为 Electron 指定本地 JSON 清单或 HTTP(S) 地址，读取逻辑见 [server.js](./server.js) 中的 `readUpdateConfig` 和 `readUpdateManifest`。
 
 ## 支持原作者
 
