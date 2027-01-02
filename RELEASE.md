@@ -1,3 +1,26 @@
+# Mineradio [Rust Alpha.12 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.12) 与 [升级助手 2.2.9](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.9)
+
+- 针对开启桌面歌词后出现的大块白底，调整 Windows 窗口的透明背景合成方式并关闭系统阴影。
+- 修复“动效”中两个分组展开后空白的问题。“音域地形”可调整 12 项参数，“音域回响 · WE”可调整 11 项参数。展开分组会保留当前预设，切换到对应预设即可查看效果。
+
+首次安装请选择 Alpha.12 的 Setup.exe，或完整解压便携 ZIP 后运行 Mineradio.exe。已安装 Rust 版可在 Mineradio Rust Preview 中检查更新。Electron 2.2.3 和 2.2.4 用户可通过 2.2.9 升级助手并行安装，保留旧版和数据。
+
+[Windows 构建、安装与迁移检查](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/53285844870) · [旧版升级检查](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/53286588987)。两个分组已在 Chromium 中验证。自动化检查未覆盖桌面歌词在不同显卡上的实际透明效果。
+
+适用于 Windows 10/11 x64，需要 WebView2。安装包未签名，请核对 SHA-256。由 zhe8013-bot 基于 XxHuberrr 原作维护。
+
+| Windows x64 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [Mineradio-3.0.0-alpha.12-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.12/Mineradio-3.0.0-alpha.12-Setup.exe) | 6659719 | `c7151ad0f161a62bd99b8aa5884e0434f0c6291b0e5a24a736524deeb92ed386` |
+| [Mineradio-3.0.0-alpha.12-Windows-x64.zip](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.12/Mineradio-3.0.0-alpha.12-Windows-x64.zip) | 8576774 | `4ea2795a4046ae03ebe5660bdfc7bdee9380c7603b4979beaa76dfee640e4d82` |
+| [Mineradio-2.2.9-Setup.exe](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.9/Mineradio-2.2.9-Setup.exe) | 6741267 | `d7903cb0ce5abb689c8b63a7a20b8989f4538df5c2fbba6ee20606071e7a37b8` |
+
+## 项目简介
+
+🎵 Mineradio · Windows 沉浸式音乐播放器。Rust/Tauri Alpha.12 安装包 6.66 MB，改进桌面歌词透明显示，修复音域地形和音域回响 · WE 设置展开为空的问题。支持本地曲库、四大音乐平台、逐字歌词、3D 歌单架、Wallpaper Engine 动态壁纸与旧版数据迁移。基于 XxHuberrr 原作持续维护。
+
+---
+
 # Mineradio [Rust Alpha.11 预发布版](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.11) 与 [升级助手 2.2.8](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v2.2.8)
 
 - 修复部分音效、背景和快捷键设置未生效的问题。更改全局快捷键后，原组合键会解除绑定。

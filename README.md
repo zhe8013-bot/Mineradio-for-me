@@ -1,6 +1,6 @@
 # Mineradio · Windows 沉浸式音乐播放器
 
-**Rust Alpha.11 已发布，Windows x64 安装包 6.66 MB。** 修复音效、壁纸、快捷键和后台运行设置，改进缓存目录切换及天气电台离线提示。[下载 Alpha.11](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.11) · [更新说明](./RELEASE.md)
+**Rust Alpha.12 已发布，Windows x64 安装包 6.66 MB。** 改进桌面歌词透明显示，恢复“音域地形”和“音域回响 · WE”的全部 23 项设置。[下载 Alpha.12](https://github.com/zhe8013-bot/Mineradio-for-me/releases/tag/v3.0.0-alpha.12) · [更新说明](./RELEASE.md)
 
 Mineradio 把本地曲库和网易云音乐、QQ 音乐、酷狗音乐、汽水音乐放在同一个播放器里。工作时，可以把主窗口收进托盘，只留下桌面歌词。想专心听一张专辑时，切到全屏，用封面、视频或 Wallpaper Engine 壁纸做背景，看歌词逐字高亮、粒子随节拍起伏。
 
@@ -14,7 +14,7 @@ Mineradio 把本地曲库和网易云音乐、QQ 音乐、酷狗音乐、汽水�
 
 **每次下载完整安装包，少传约 111 MB。** Rust 版用 Tauri 管理桌面窗口，音频处理和本地服务也由 Rust 接手。界面复用系统的 WebView2，安装包无需再捆绑 Electron 和 Node.js。原有开场动画、歌词舞台和 3D 歌单架都保留了。
 
-以下实测来自 Alpha.10，未对 Alpha.11 重新计时。
+以下实测来自 Alpha.10，未对 Alpha.12 重新计时。
 
 | 同一台 Windows 测试机 | Electron 2.2.4 | Rust Alpha.10 | 变化 |
 | --- | ---: | ---: | ---: |
@@ -53,15 +53,15 @@ Mineradio 把本地曲库和网易云音乐、QQ 音乐、酷狗音乐、汽水�
 
 ## 选择版本与下载
 
-适用于 **Windows 10 / 11 x64**。GitHub 标为 **Latest** 的 2.2.8 是给旧版用户准备的升级助手。首次安装请直接选择下面两款播放器之一。
+适用于 **Windows 10 / 11 x64**。GitHub 标为 **Latest** 的 2.2.9 是给旧版用户准备的升级助手。首次安装请直接选择下面两款播放器之一。
 
 | 你的使用场景 | 下载 | 使用说明 |
 | --- | --- | --- |
 | 首次使用，希望安装正式版 | [Electron 2.2.4 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.4/Mineradio-2.2.4-Setup.exe) | 使用原有桌面架构，含汽水扫码登录面板和应用内更新 |
-| 想体验 Rust 桌面版 | [Alpha.11 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.11/Mineradio-3.0.0-alpha.11-Setup.exe) · [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.11/Mineradio-3.0.0-alpha.11-Windows-x64.zip) | 预发布版，需要 Microsoft Edge WebView2 Runtime，无需 Node.js。便携包请完整解压后运行 `Mineradio.exe` |
-| 已安装本仓库的 Electron 2.2.3 或 2.2.4 | [2.2.8 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.8/Mineradio-2.2.8-Setup.exe) | 也可在旧版内更新。确认后并行安装 Rust 版，保留旧程序、快捷方式和数据 |
+| 想体验 Rust 桌面版 | [Alpha.12 安装包](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.12/Mineradio-3.0.0-alpha.12-Setup.exe) · [便携 ZIP](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v3.0.0-alpha.12/Mineradio-3.0.0-alpha.12-Windows-x64.zip) | 预发布版，需要 Microsoft Edge WebView2 Runtime，无需 Node.js。便携包请完整解压后运行 `Mineradio.exe` |
+| 已安装本仓库的 Electron 2.2.3 或 2.2.4 | [2.2.9 升级助手](https://github.com/zhe8013-bot/Mineradio-for-me/releases/download/v2.2.9/Mineradio-2.2.9-Setup.exe) | 也可在旧版内更新。确认后并行安装 Rust 版，保留旧程序、快捷方式和数据 |
 
-**已安装 Rust 版**可从 **Mineradio Rust Preview** 直接检查更新。更换缓存目录后，网络和节拍缓存需重启后切换。[Windows 自动化测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/53132916856) 覆盖最小化、托盘恢复、快捷键、后台内存释放和缓存落盘。详见[功能对照](./docs/RUST_PARITY.md)和[预览版使用说明](./docs/RUST_WINDOWS_TRIAL.md)。
+**已安装 Rust 版**可从 **Mineradio Rust Preview** 直接检查更新。[Windows 自动化测试](https://github.com/zhe8013-bot/Mineradio-for-me/actions/runs/53285844870) 覆盖安装、启动、卸载和迁移。详见[功能对照](./docs/RUST_PARITY.md)和[预览版使用说明](./docs/RUST_WINDOWS_TRIAL.md)。
 
 **安全提示**　安装包未签名，Windows SmartScreen 可能提示风险。请从本仓库的 [GitHub Releases](https://github.com/zhe8013-bot/Mineradio-for-me/releases) 下载，按对应版本的 `SHA256SUMS.txt` 核对文件。若安全软件明确报告高危威胁，请停止安装并反馈。原项目 `v1.0.10` 及更早的安装包不建议继续使用或传播。
 
