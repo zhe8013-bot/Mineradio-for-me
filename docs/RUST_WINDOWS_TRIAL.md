@@ -1,10 +1,14 @@
-# Mineradio 3.0.0-alpha.11 Windows x64 预发布版
+# Mineradio 3.0.0-alpha.12 Windows x64 预发布版
 
 ## 首次运行
 
 在 Windows 10/11 x64 上先从托盘退出旧版。运行 Setup.exe 安装到当前用户目录，之后使用 Mineradio Rust Preview 快捷方式启动。也可完整解压便携 ZIP 到新目录，双击 Mineradio.exe。保留所有随包文件。程序和安装包均未签名。若缺少 WebView2 Runtime，请从微软安装 Evergreen x64 运行时。无需安装 Node.js、npm 或 Electron。
 
 默认用户数据在 %APPDATA%\Mineradio-Rust-Trial，与旧测试版共用。需要保留数据时先退出并备份此目录。环境变量 MINERADIO_USER_DATA_DIR 可改变路径。登录会话保存在本机用户数据目录，按敏感文件保护，切勿分享。卸载前建议先退出各平台账号，再从托盘退出播放器。删除解压目录不会删除用户数据。
+
+## Alpha.12 桌面歌词与音域设置
+
+桌面歌词窗口采用透明背景并关闭系统阴影。在“动效”中可直接展开“音域地形”和“音域回响 · WE”，分别调整 12 项和 11 项设置。展开面板会保留当前视觉预设，切换到对应预设即可查看效果。
 
 ## Alpha.11 桌面设置与播放修复
 
