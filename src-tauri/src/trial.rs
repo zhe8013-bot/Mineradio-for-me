@@ -179,6 +179,10 @@ pub async fn desktop_lyrics(
                 })
                 .initialization_script(include_str!("lyrics.js"))
                 .transparent(true)
+                // Match the main window so the host bitmap cannot cover transparent lyrics.
+                .no_redirection_bitmap(true)
+                .shadow(false)
+                .background_color(tauri::window::Color(0, 0, 0, 0))
                 .decorations(false)
                 .always_on_top(true)
                 .skip_taskbar(true)

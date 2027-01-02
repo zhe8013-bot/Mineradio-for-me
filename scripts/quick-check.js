@@ -1253,7 +1253,7 @@ function checkLyricScrollPerformanceGuard() {
   if (!/function lyricCoverLooksMonochrome/.test(paletteText) || !/avgChroma/.test(paletteText) || !/colorfulRatio/.test(paletteText) || !/best\.chroma/.test(paletteText) || /lyricTextPaletteFromHsl\(hsl, avgL, Math\.max\(0, best\.score\)\)/.test(paletteText)) {
     fail('monochrome cover lyric sampling must use real chroma statistics instead of boosting brightness scores into vivid colors');
   }
-  if (!/function lyricBackdropAdaptActive\(\)\s*\{[\s\S]{0,180}fx\.lyricBackdropAdapt !== false[\s\S]{0,90}lyricBackgroundAdaptStrengthValue\(\) > 0\.001;/.test(rowText) || /preset === 7 \|\| preset === 8/.test(rowText) || !/setFxPanelControlsHidden\(\['fx-lyricbgadapt-row', 'fx-lyricbgadapt'\], false\)/.test(fxPanelText)) {
+  if (!/function lyricBackdropAdaptActive\(\)\s*\{[\s\S]{0,180}fx\.lyricBackdropAdapt !== false[\s\S]{0,90}lyricBackgroundAdaptStrengthValue\(\) > 0\.001;/.test(rowText) || /preset === 7 \|\| preset === 8/.test(rowText) || !/setRange\('fx-lyricbgadapt', fx\.lyricBackgroundAdapt\)/.test(fxPanelText)) {
     fail('lyric bright-backdrop avoidance must stay global while honoring its performance toggle');
   }
   if (!/color: lyricBeatGlowThreeColor\(pal/.test(meshText) || !/color: lyricStageGlowThreeColor\(pal/.test(meshText) || !/uColor: \{ value: lyricBeatGlowThreeColor\(pal/.test(meshText)) {
@@ -3429,6 +3429,9 @@ function checkSonicTopographyPresetGuard() {
   }
   if (/getUserMedia|getDisplayMedia|desktopCapturer|MediaStream|D:\\\\Steam|workshop\\content/.test(sonicWorkshopText + sonicWorkshopBridgeText)) {
     fail('Sonic Workshop derivative must use packaged assets and Mineradio analyser data instead of runtime capture or the Steam workshop path');
+  }
+  if (/fx-sonic-hidden|updateSonicSeriesControlVisibility/.test(fxPanelText + presetGridText)) {
+    fail('Sonic terrain and WE settings must remain available when switching presets');
   }
   if (!/fx-sonicamp/.test(indexText) || !/fx-sonicrange/.test(indexText) || !/fx-sonicair/.test(indexText) || !/sonic-ground-base-picker/.test(indexText) || !/fx-sonicfloatcount/.test(indexText) || !/t-sonicGroundFloatingEnabled/.test(indexText) || !/音域地形/.test(indexText) || !/\^fx-sonic/.test(fxPanelText)) {
     fail('visual console must expose layout, color, ground EQ, and floating block controls for 音域回响');

@@ -12389,10 +12389,6 @@ body.desktop-shell.diy-mode #bottom-bar.stage-mode {
   font-variant-numeric: tabular-nums
 }
 
-.fx-sonic-hidden {
-  display: none !important;
-}
-
 .sonic-workshop-theme-seg {
   margin: 6px 0 10px;
 }

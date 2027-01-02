@@ -105,6 +105,17 @@ test('desktop lyric frames preserve drag, font and beat map while the window loa
   assert.equal(calls.at(-1).payload.enabled, false);
 });
 
+test('desktop lyrics use a transparent WebView2 host without a frame bitmap', () => {
+  const source = read('src/trial.rs');
+  const start = source.indexOf('WebviewWindowBuilder::new(win.app_handle(), "lyrics"');
+  assert.ok(start >= 0);
+  const builder = source.slice(start, source.indexOf('builder.build()', start));
+  for (const option of ['.transparent(true)', '.no_redirection_bitmap(true)', '.shadow(false)',
+    '.background_color(tauri::window::Color(0, 0, 0, 0))']) {
+    assert.ok(builder.includes(option), option);
+  }
+});
+
 test('click-through lyrics only toggle for a middle press over the lyrics', async () => {
   const window = { __TAURI_INTERNALS__: { invoke: async (cmd, args) => ({ cmd, active: args.active }) } };
   vm.runInNewContext(read('src/lyrics.js'), { window, BroadcastChannel: class {} });

@@ -152,38 +152,6 @@ function updatePerformanceControls() {
   var liveBackgroundKeepToggle = document.getElementById('t-liveBackgroundKeep');
   if (liveBackgroundKeepToggle) liveBackgroundKeepToggle.classList.toggle('on', fx.liveBackgroundKeep === true);
 }
-var SONIC_ORIGINAL_FX_CONTROL_IDS = [
-  'fx-sonic-ground-section', 'fx-sonicamp', 'fx-sonicspeed', 'fx-sonicdensity', 'fx-sonicrange', 'fx-soniclower', 'fx-sonicdepth', 'fx-sonicautorotate',
-  'fx-sonic-audio-section', 'sonic-audio-toggle-grid', 'sonic-audio-monitor', 'fx-sonicaudiosensitivity', 'fx-sonicaudiobandstart', 'fx-sonicaudiobandend', 'fx-sonicaudiothreshold', 'fx-sonicaudiopulse',
-  'fx-sonicsubbass', 'fx-sonicbass', 'fx-soniclowmid', 'fx-sonicmid', 'fx-sonichighmid', 'fx-sonicpresence', 'fx-sonicbrilliance', 'fx-sonicair',
-  'fx-sonic-color-section', 'sonic-ground-base-row', 'sonic-ground-cool-row', 'sonic-ground-warm-row', 'sonic-ground-accent-row', 'fx-sonicglow',
-  'fx-sonic-floating-section', 'sonic-floating-toggle-grid', 'fx-sonicfloatcount', 'fx-sonicfloatintensity', 'fx-sonicfloatmin', 'fx-sonicfloatmax', 'fx-sonicfloatspeed'
-];
-var SONIC_WORKSHOP_FX_CONTROL_IDS = [
-  'fx-sonic-workshop-section', 'fx-sonicwegain', 'fx-sonicweaudio', 'fx-sonicwerange', 'fx-sonicwepeak',
-  'sonic-workshop-color-row', 'sonic-workshop-base-row', 'sonic-workshop-warm-row', 'sonic-workshop-cool-row',
-  'sonic-workshop-ripple-row', 'sonic-workshop-peak-row', 'sonic-workshop-theme-seg'
-];
-function fxPanelControlBlockById(id) {
-  var el = document.getElementById(id);
-  if (!el) return null;
-  if (el.classList && (el.classList.contains('fx-section-label') || el.classList.contains('fx-slider') || el.classList.contains('fx-toggle-grid') || el.classList.contains('sonic-audio-monitor') || el.classList.contains('lyric-color-row') || el.classList.contains('fx-seg'))) return el;
-  return el.closest ? el.closest('.fx-slider,.fx-toggle-grid,.sonic-audio-monitor,.lyric-color-row,.fx-seg,.fx-section-label') : null;
-}
-function setFxPanelControlsHidden(ids, hidden) {
-  ids.forEach(function (id) {
-    var node = fxPanelControlBlockById(id);
-    if (node) node.classList.toggle('fx-sonic-hidden', !!hidden);
-  });
-}
-function updateSonicSeriesControlVisibility() {
-  var preset = Number(fx && fx.preset) || 0;
-  var original = preset === 7;
-  var workshop = preset === 8;
-  setFxPanelControlsHidden(SONIC_ORIGINAL_FX_CONTROL_IDS, !original);
-  setFxPanelControlsHidden(SONIC_WORKSHOP_FX_CONTROL_IDS, !workshop);
-  setFxPanelControlsHidden(['fx-lyricbgadapt-row', 'fx-lyricbgadapt'], false);
-}
 function setPerformanceBackgroundMode(mode, silent) {
   var next = normalizePerformanceBackgroundMode(mode, false);
   fx.performanceBackground = next;
@@ -419,7 +387,6 @@ function updateFxInputs() {
   updateVisualTintControls();
   if (typeof updateSonicGroundColorControls === 'function') updateSonicGroundColorControls();
   if (typeof updateSonicWorkshopColorControls === 'function') updateSonicWorkshopColorControls();
-  updateSonicSeriesControlVisibility();
   applyControlGlassChromaticOffset();
   syncFxUniforms();
 }
